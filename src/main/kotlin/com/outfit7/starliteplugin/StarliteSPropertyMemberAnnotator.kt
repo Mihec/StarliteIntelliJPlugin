@@ -9,8 +9,6 @@ import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
-import com.intellij.ui.JBColor
-import java.awt.Color
 import java.awt.Font
 
 class StarliteSPropertyMemberAnnotator : Annotator {
@@ -32,12 +30,19 @@ class StarliteSPropertyMemberAnnotator : Annotator {
         }
 
         val text = file.text
+        val highlightTextAttributes = TextAttributes(
+            StarliteHighlightSettings.getInstance().sPropertyMemberColor(),
+            null,
+            null,
+            null,
+            Font.PLAIN,
+        )
         for (memberName in memberNames) {
             val memberPattern = Regex("""\b${Regex.escape(memberName)}\b""")
             for (match in memberPattern.findAll(text)) {
                 holder.newSilentAnnotation(HighlightSeverity.INFORMATION)
                     .range(TextRange(match.range.first, match.range.last + 1))
-                    .enforcedTextAttributes(SPROPERTY_MEMBER_TEXT_ATTRIBUTES)
+                    .enforcedTextAttributes(highlightTextAttributes)
                     .create()
             }
         }
@@ -138,13 +143,5 @@ class StarliteSPropertyMemberAnnotator : Annotator {
         const val SPROPERTY_MACRO = "SPROPERTY"
 
         val MEMBER_NAME_PATTERN = Regex("""([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*])?\s*(?:=.*)?$""")
-
-        val SPROPERTY_MEMBER_TEXT_ATTRIBUTES = TextAttributes(
-            JBColor(Color(0x0B7285), Color(0x63D8F1)),
-            null,
-            null,
-            null,
-            Font.PLAIN,
-        )
     }
 }

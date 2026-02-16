@@ -25,6 +25,11 @@
     <!-- Extensions defined by the plugin.
          Read more: https://plugins.jetbrains.com/docs/intellij/plugin-extension-points.html -->
     <extensions defaultExtensionNs="com.intellij">
+        <applicationService serviceImplementation="com.outfit7.starliteplugin.StarliteHighlightSettings"/>
+        <applicationConfigurable parentId="tools"
+                                 id="com.outfit7.starliteplugin.highlighting"
+                                 displayName="Starlite Plugin"
+                                 instance="com.outfit7.starliteplugin.StarliteHighlightConfigurable"/>
         <toolWindow id="MyToolWindow" factoryClass="com.outfit7.starliteplugin.MyToolWindowFactory"
                     icon="AllIcons.Toolwindows.ToolWindowPalette"/>
         <annotator language="ObjectiveC"
