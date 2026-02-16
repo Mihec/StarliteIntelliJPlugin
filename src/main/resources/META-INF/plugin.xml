@@ -27,6 +27,8 @@
     <extensions defaultExtensionNs="com.intellij">
         <toolWindow id="MyToolWindow" factoryClass="com.outfit7.starliteplugin.MyToolWindowFactory"
                     icon="AllIcons.Toolwindows.ToolWindowPalette"/>
+        <annotator language="ObjectiveC"
+                   implementationClass="com.outfit7.starliteplugin.StarliteColorRedAnnotator"/>
     </extensions>
     <extensions defaultExtensionNs="org.jetbrains.plugins.textmate">
     <bundle path="textmate"/>
