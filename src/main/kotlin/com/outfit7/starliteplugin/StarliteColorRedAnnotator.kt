@@ -30,11 +30,18 @@ class StarliteColorRedAnnotator : Annotator {
     }
 
     private fun isCppFile(file: PsiFile): Boolean {
-        return file.language.id == CPP_LANGUAGE_ID
+        if (file.language.id != CPP_LANGUAGE_ID) {
+            return false
+        }
+
+        val extension = file.virtualFile?.extension?.lowercase() ?: return false
+        return extension == CPP_SOURCE_EXTENSION || extension == CPP_HEADER_EXTENSION
     }
 
     private companion object {
         const val CPP_LANGUAGE_ID = "ObjectiveC"
+        const val CPP_SOURCE_EXTENSION = "cc"
+        const val CPP_HEADER_EXTENSION = "h"
         val STARLITE_RED_PATTERN = Regex("""\b(?:Starlite|Startlite)::Color::Red\b""")
         val RED_TEXT_ATTRIBUTES = TextAttributes(JBColor.RED, null, null, null, Font.PLAIN)
     }
