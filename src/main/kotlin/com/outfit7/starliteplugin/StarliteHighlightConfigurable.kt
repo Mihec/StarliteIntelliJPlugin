@@ -7,7 +7,10 @@ import com.intellij.ui.components.JBPanel
 import com.intellij.ui.components.JBTextField
 import java.awt.BorderLayout
 import java.awt.Color
+import java.awt.Dimension
 import java.awt.FlowLayout
+import javax.swing.Box
+import javax.swing.BoxLayout
 import javax.swing.JButton
 import javax.swing.JColorChooser
 import javax.swing.JComponent
@@ -17,8 +20,12 @@ import javax.swing.event.DocumentListener
 
 class StarliteHighlightConfigurable : SearchableConfigurable {
     private var panel: JPanel? = null
-    private var colorField: JBTextField? = null
-    private var previewPanel: JPanel? = null
+
+    private var sPropertyColorField: JBTextField? = null
+    private var sPropertyPreviewPanel: JPanel? = null
+
+    private var sFunctionColorField: JBTextField? = null
+    private var sFunctionPreviewPanel: JPanel? = null
 
     override fun getId(): String = "com.outfit7.starliteplugin.highlighting"
 
@@ -30,30 +37,115 @@ class StarliteHighlightConfigurable : SearchableConfigurable {
         }
 
         val settings = StarliteHighlightSettings.getInstance()
-        val field = JBTextField(settings.sPropertyMemberColorHex, 8)
-        colorField = field
 
-        val preview = JPanel().apply {
-            preferredSize = java.awt.Dimension(24, 24)
+        val sPropertyRow = createColorRow(
+            labelText = "SPROPERTY member color (hex):",
+            defaultHex = StarliteHighlightSettings.DEFAULT_SPROPERTY_MEMBER_COLOR_HEX,
+            initialHex = settings.sPropertyMemberColorHex,
+            initialColor = settings.sPropertyMemberColor(),
+            dialogTitle = "Choose SPROPERTY Highlight Color",
+        )
+        sPropertyColorField = sPropertyRow.field
+        sPropertyPreviewPanel = sPropertyRow.preview
+
+        val sFunctionRow = createColorRow(
+            labelText = "SFUNCTION color (hex):",
+            defaultHex = StarliteHighlightSettings.DEFAULT_SFUNCTION_COLOR_HEX,
+            initialHex = settings.sFunctionColorHex,
+            initialColor = settings.sFunctionColor(),
+            dialogTitle = "Choose SFUNCTION Highlight Color",
+        )
+        sFunctionColorField = sFunctionRow.field
+        sFunctionPreviewPanel = sFunctionRow.preview
+
+        val content = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            add(sPropertyRow.panel)
+            add(Box.createRigidArea(Dimension(0, 8)))
+            add(sFunctionRow.panel)
         }
-        previewPanel = preview
+
+        panel = JBPanel<JBPanel<*>>(BorderLayout()).apply {
+            add(content, BorderLayout.NORTH)
+        }
+
+        reset()
+        return panel!!
+    }
+
+    override fun isModified(): Boolean {
+        val settings = StarliteHighlightSettings.getInstance()
+        val currentSProperty = StarliteColorUtil.normalizeHexColor(sPropertyColorField?.text)
+        val currentSFunction = StarliteColorUtil.normalizeHexColor(sFunctionColorField?.text)
+
+        return (currentSProperty ?: settings.sPropertyMemberColorHex) != settings.sPropertyMemberColorHex ||
+            (currentSFunction ?: settings.sFunctionColorHex) != settings.sFunctionColorHex
+    }
+
+    override fun apply() {
+        val normalizedSProperty = requireValidHexColor(
+            value = sPropertyColorField?.text,
+            fieldName = "SPROPERTY member color",
+        )
+        val normalizedSFunction = requireValidHexColor(
+            value = sFunctionColorField?.text,
+            fieldName = "SFUNCTION color",
+        )
+
+        val settings = StarliteHighlightSettings.getInstance()
+        settings.sPropertyMemberColorHex = normalizedSProperty
+        settings.sFunctionColorHex = normalizedSFunction
+
+        updatePreview(sPropertyPreviewPanel, settings.sPropertyMemberColor())
+        updatePreview(sFunctionPreviewPanel, settings.sFunctionColor())
+    }
+
+    override fun reset() {
+        val settings = StarliteHighlightSettings.getInstance()
+
+        sPropertyColorField?.text = settings.sPropertyMemberColorHex
+        updatePreview(sPropertyPreviewPanel, settings.sPropertyMemberColor())
+
+        sFunctionColorField?.text = settings.sFunctionColorHex
+        updatePreview(sFunctionPreviewPanel, settings.sFunctionColor())
+    }
+
+    override fun disposeUIResources() {
+        panel = null
+        sPropertyColorField = null
+        sPropertyPreviewPanel = null
+        sFunctionColorField = null
+        sFunctionPreviewPanel = null
+    }
+
+    private fun createColorRow(
+        labelText: String,
+        defaultHex: String,
+        initialHex: String,
+        initialColor: Color,
+        dialogTitle: String,
+    ): ColorRowComponents {
+        val field = JBTextField(initialHex, 8)
+        val preview = JPanel().apply {
+            preferredSize = Dimension(24, 24)
+        }
 
         val pickButton = JButton("Pick Color").apply {
             addActionListener {
                 val selectedColor = JColorChooser.showDialog(
                     panel,
-                    "Choose SPROPERTY Highlight Color",
-                    StarliteColorUtil.parseHexColor(field.text) ?: settings.sPropertyMemberColor(),
+                    dialogTitle,
+                    StarliteColorUtil.parseHexColor(field.text) ?: initialColor,
                 ) ?: return@addActionListener
                 field.text = StarliteColorUtil.toHexColor(selectedColor)
-                updatePreview(selectedColor)
+                updatePreview(preview, selectedColor)
             }
         }
 
         field.document.addDocumentListener(object : DocumentListener {
-            override fun insertUpdate(e: DocumentEvent) = updatePreviewFromText()
-            override fun removeUpdate(e: DocumentEvent) = updatePreviewFromText()
-            override fun changedUpdate(e: DocumentEvent) = updatePreviewFromText()
+            override fun insertUpdate(e: DocumentEvent) = updatePreviewFromText(field, preview)
+            override fun removeUpdate(e: DocumentEvent) = updatePreviewFromText(field, preview)
+            override fun changedUpdate(e: DocumentEvent) = updatePreviewFromText(field, preview)
         })
 
         val inputRow = JPanel(BorderLayout(8, 0)).apply {
@@ -62,62 +154,42 @@ class StarliteHighlightConfigurable : SearchableConfigurable {
             add(pickButton, BorderLayout.EAST)
         }
 
-        panel = JBPanel<JBPanel<*>>(BorderLayout()).apply {
-            add(JBLabel("SPROPERTY member color (hex):"), BorderLayout.NORTH)
+        val rowPanel = JBPanel<JBPanel<*>>(BorderLayout()).apply {
+            add(JBLabel(labelText), BorderLayout.NORTH)
             add(inputRow, BorderLayout.CENTER)
             add(
                 JPanel(FlowLayout(FlowLayout.LEFT, 0, 8)).apply {
-                    add(JBLabel("Default: ${StarliteHighlightSettings.DEFAULT_SPROPERTY_MEMBER_COLOR_HEX}"))
+                    add(JBLabel("Default: $defaultHex"))
                 },
                 BorderLayout.SOUTH,
             )
         }
 
-        reset()
-        return panel!!
+        return ColorRowComponents(rowPanel, field, preview)
     }
 
-    override fun isModified(): Boolean {
-        val settingsColor = StarliteHighlightSettings.getInstance().sPropertyMemberColorHex
-        val currentColor = StarliteColorUtil.normalizeHexColor(colorField?.text)
-        return (currentColor ?: settingsColor) != settingsColor
+    private fun requireValidHexColor(value: String?, fieldName: String): String {
+        return StarliteColorUtil.normalizeHexColor(value) ?: throw ConfigurationException(
+            "Invalid value for $fieldName. Use hexadecimal RGB format, for example #0B7285.",
+            "Invalid Color",
+        )
     }
 
-    override fun apply() {
-        val field = colorField ?: return
-        val normalized = StarliteColorUtil.normalizeHexColor(field.text)
-        if (normalized == null) {
-            throw ConfigurationException(
-                "Invalid color value. Use hexadecimal RGB format, for example #0B7285.",
-                "Invalid Color",
-            )
-        }
-
-        StarliteHighlightSettings.getInstance().sPropertyMemberColorHex = normalized
-        updatePreview(StarliteColorUtil.parseHexColor(normalized) ?: StarliteHighlightSettings.DEFAULT_SPROPERTY_MEMBER_COLOR)
+    private fun updatePreviewFromText(field: JBTextField, preview: JPanel) {
+        val color = StarliteColorUtil.parseHexColor(field.text) ?: PREVIEW_FALLBACK_COLOR
+        updatePreview(preview, color)
     }
 
-    override fun reset() {
-        val settings = StarliteHighlightSettings.getInstance()
-        colorField?.text = settings.sPropertyMemberColorHex
-        updatePreview(settings.sPropertyMemberColor())
+    private fun updatePreview(preview: JPanel?, color: Color) {
+        preview?.background = color
+        preview?.repaint()
     }
 
-    override fun disposeUIResources() {
-        panel = null
-        colorField = null
-        previewPanel = null
-    }
-
-    private fun updatePreviewFromText() {
-        val color = StarliteColorUtil.parseHexColor(colorField?.text) ?: PREVIEW_FALLBACK_COLOR
-        updatePreview(color)
-    }
-
-    private fun updatePreview(color: Color) {
-        previewPanel?.background = color
-        previewPanel?.repaint()
-    }
+    private data class ColorRowComponents(
+        val panel: JPanel,
+        val field: JBTextField,
+        val preview: JPanel,
+    )
 
     companion object {
         private val PREVIEW_FALLBACK_COLOR = Color(0x888888)

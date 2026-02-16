@@ -36,6 +36,8 @@
                    implementationClass="com.outfit7.starliteplugin.StarliteColorRedAnnotator"/>
         <annotator language="ObjectiveC"
                    implementationClass="com.outfit7.starliteplugin.StarliteSPropertyMemberAnnotator"/>
+        <annotator language="ObjectiveC"
+                   implementationClass="com.outfit7.starliteplugin.StarliteSFunctionAnnotator"/>
     </extensions>
     <extensions defaultExtensionNs="org.jetbrains.plugins.textmate">
     <bundle path="textmate"/>
