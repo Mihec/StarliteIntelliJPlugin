@@ -29,6 +29,8 @@
                     icon="AllIcons.Toolwindows.ToolWindowPalette"/>
         <annotator language="ObjectiveC"
                    implementationClass="com.outfit7.starliteplugin.StarliteColorRedAnnotator"/>
+        <annotator language="ObjectiveC"
+                   implementationClass="com.outfit7.starliteplugin.StarliteSPropertyMemberAnnotator"/>
     </extensions>
     <extensions defaultExtensionNs="org.jetbrains.plugins.textmate">
     <bundle path="textmate"/>
