@@ -28,6 +28,10 @@ dependencies {
 }
 
 intellijPlatform {
+    // CLion's searchable-options traversal fails with the archive distribution on macOS;
+    // disable it so buildPlugin can package the plugin ZIP reliably.
+    buildSearchableOptions.set(false)
+
     pluginConfiguration {
         ideaVersion {
             sinceBuild = "252.25557"
