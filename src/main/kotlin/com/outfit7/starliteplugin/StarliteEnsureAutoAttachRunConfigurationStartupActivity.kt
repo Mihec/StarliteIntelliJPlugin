@@ -32,8 +32,8 @@ class StarliteEnsureAutoAttachRunConfigurationStartupActivity : StartupActivity.
     }
 
     private companion object {
-        const val RELATIVE_ARTIFACTS_ROOT = ".Artifacts/CMakeBuilds"
-        const val DEFAULT_CONFIGURATION_NAME = "Starlite Auto Attach (.Artifacts/CMakeBuilds)"
+        const val RELATIVE_ARTIFACTS_ROOT = ".Artifacts/Build/cc_bin"
+        const val DEFAULT_CONFIGURATION_NAME = "Starlite Auto Attach (.Artifacts/Build/cc_bin)"
     }
 }
 

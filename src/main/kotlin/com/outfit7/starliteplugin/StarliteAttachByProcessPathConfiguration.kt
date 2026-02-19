@@ -119,7 +119,7 @@ private class StarliteAttachByProcessPathState(
     override fun execute(
         executor: Executor,
         runner: ProgramRunner<*>,
-    ): ExecutionResult? {
+    ): ExecutionResult? {LOG.info("Execute attach start")
         val artifactsRoot = normalizePath(File(projectRootPath, RELATIVE_ARTIFACTS_ROOT).path)
         val attachHost = LocalAttachHost.INSTANCE
 
