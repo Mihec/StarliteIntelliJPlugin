@@ -14,6 +14,7 @@ import com.intellij.execution.process.ProcessInfo
 import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.execution.runners.ProgramRunner
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.options.SettingsEditor
 import com.intellij.openapi.project.Project
@@ -30,7 +31,7 @@ class StarliteAttachByProcessPathConfigurationType :
     ConfigurationTypeBase(
         ID,
         "Starlite Auto Attach",
-        "Attach native debugger to a running process under .Artifacts/CMakeBuilds",
+        "Attach native debugger to a running process under .Artifacts/Build/cc_bin",
         AllIcons.Debugger.AttachToProcess,
     ) {
     init {
@@ -49,11 +50,11 @@ class StarliteAttachByProcessPathConfigurationFactory(
         return StarliteAttachByProcessPathRunConfiguration(
             project,
             this,
-            "Starlite Auto Attach (.Artifacts/CMakeBuilds)",
+            "Starlite Auto Attach (.Artifacts/Build/cc_bin)",
         )
     }
 
-    override fun getName(): String = "Auto Attach (.Artifacts/CMakeBuilds)"
+    override fun getName(): String = "Auto Attach (.Artifacts/Build/cc_bin)"
 
     override fun getId(): String = "AttachByProcessPath"
 }
@@ -94,7 +95,7 @@ class StarliteAttachByProcessPathRunConfiguration(
     }
 
     private companion object {
-        const val RELATIVE_ARTIFACTS_ROOT = ".Artifacts/CMakeBuilds"
+        const val RELATIVE_ARTIFACTS_ROOT = ".Artifacts/Build/cc_bin"
     }
 }
 
@@ -121,9 +122,14 @@ private class StarliteAttachByProcessPathState(
     ): ExecutionResult? {
         val artifactsRoot = normalizePath(File(projectRootPath, RELATIVE_ARTIFACTS_ROOT).path)
         val attachHost = LocalAttachHost.INSTANCE
-        val candidateProcesses = findTargetProcesses(attachHost.getProcessList(), artifactsRoot)
+
+        LOG.info("Waiting for process under '$artifactsRoot'")
+        val candidateProcesses = waitForTargetProcesses(attachHost, artifactsRoot)
         if (candidateProcesses.isEmpty()) {
-            throw ExecutionException("No running process found under: $artifactsRoot")
+            throw ExecutionException(
+                "No running process found under '$artifactsRoot' within ${WAIT_TIMEOUT_MS / 1000}s. " +
+                    "Start the executable and run Debug again.",
+            )
         }
         val targetProcess = selectTargetProcess(candidateProcesses, artifactsRoot)
 
@@ -133,6 +139,46 @@ private class StarliteAttachByProcessPathState(
         LOG.info("Attaching debugger '${debugger.debuggerDisplayName}' to pid ${targetProcess.pid}")
         debugger.attachDebugSession(project, attachHost, targetProcess)
         return null
+    }
+
+    private fun waitForTargetProcesses(
+        attachHost: LocalAttachHost,
+        artifactsRootPath: String,
+    ): List<ProcessInfo> {
+        val deadline = System.currentTimeMillis() + WAIT_TIMEOUT_MS
+        var lastQueryError: Exception? = null
+
+        while (System.currentTimeMillis() <= deadline) {
+            ProgressManager.checkCanceled()
+            val processes = runCatching { attachHost.getProcessList() }
+                .onFailure { error ->
+                    if (error is Exception) {
+                        lastQueryError = error
+                    }
+                    LOG.debug("Failed to fetch process list while waiting for auto-attach target", error)
+                }
+                .getOrNull()
+
+            if (processes != null) {
+                val candidates = findTargetProcesses(processes, artifactsRootPath)
+                if (candidates.isNotEmpty()) {
+                    return candidates
+                }
+            }
+
+            try {
+                Thread.sleep(POLL_INTERVAL_MS)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw ExecutionException("Interrupted while waiting for target process.", interrupted)
+            }
+        }
+
+        if (lastQueryError != null) {
+            LOG.warn("Process list queries failed while waiting for auto-attach target", lastQueryError)
+        }
+
+        return emptyList()
     }
 
     private fun findTargetProcesses(
@@ -228,7 +274,9 @@ private class StarliteAttachByProcessPathState(
     }
 
     private companion object {
-        const val RELATIVE_ARTIFACTS_ROOT = ".Artifacts/CMakeBuilds"
+        const val RELATIVE_ARTIFACTS_ROOT = ".Artifacts/Build/cc_bin"
+        const val WAIT_TIMEOUT_MS = 30_000L
+        const val POLL_INTERVAL_MS = 500L
         private val LOG = Logger.getInstance(StarliteAttachByProcessPathState::class.java)
     }
 }

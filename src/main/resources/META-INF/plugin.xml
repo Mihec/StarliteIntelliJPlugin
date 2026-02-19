@@ -34,6 +34,7 @@
         <toolWindow id="MyToolWindow" factoryClass="com.outfit7.starliteplugin.MyToolWindowFactory"
                     icon="AllIcons.Toolwindows.ToolWindowPalette"/>
         <configurationType implementation="com.outfit7.starliteplugin.StarliteAttachByProcessPathConfigurationType"/>
+        <programRunner implementation="com.outfit7.starliteplugin.StarliteAttachByProcessPathProgramRunner"/>
         <annotator language="ObjectiveC"
                    implementationClass="com.outfit7.starliteplugin.StarliteColorRedAnnotator"/>
         <annotator language="ObjectiveC"
