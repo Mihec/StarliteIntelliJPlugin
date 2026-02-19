@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.core.JsonToken
 import com.intellij.openapi.application.QueryExecutorBase
+import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.util.TextRange
@@ -51,7 +52,12 @@ class StarliteSPropertySerializedReferencesSearch :
         for (file in filesToScan) {
             ProgressManager.checkCanceled()
             val text = runCatching { VfsUtilCore.loadText(file) }.getOrNull() ?: continue
-            val occurrences = findSerializedMemberOccurrences(text, classGuid, memberName)
+            val occurrences = runCatching {
+                findSerializedMemberOccurrences(text, classGuid, memberName)
+            }.onFailure { error ->
+                // Some serialized assets may be malformed or partially written; skip and keep searching.
+                LOG.debug("Failed to parse serialized file: ${file.path}", error)
+            }.getOrNull() ?: continue
             if (occurrences.isEmpty()) {
                 continue
             }
@@ -60,7 +66,9 @@ class StarliteSPropertySerializedReferencesSearch :
             for (occurrence in occurrences) {
                 ProgressManager.checkCanceled()
                 val range = sanitizeRange(occurrence.range, psiFile.textLength) ?: continue
-                consumer.process(StarliteSerializedMemberReference(psiFile, range, targetPointer))
+                if (!consumer.process(StarliteSerializedMemberReference(psiFile, range, targetPointer))) {
+                    return
+                }
             }
         }
     }
@@ -144,26 +152,19 @@ class StarliteSPropertySerializedReferencesSearch :
     }
 
     private fun collectFilesToScan(project: Project, searchScope: SearchScope): Set<VirtualFile> {
-        return when (searchScope) {
-            is GlobalSearchScope -> {
-                val scopedFiles = collectFilesFromGlobalScope(project, searchScope)
-                if (scopedFiles.isNotEmpty()) {
-                    scopedFiles
-                } else {
-                    // C++ effective use-scope may exclude Assets; broaden so serialized usages can still be found.
-                    collectFilesFromGlobalScope(project, GlobalSearchScope.projectScope(project))
-                }
-            }
-            is LocalSearchScope -> {
-                val localFiles = searchScope.virtualFiles.filterTo(linkedSetOf()) { isSerializationFile(it) }
-                if (localFiles.isNotEmpty()) {
-                    localFiles
-                } else {
-                    collectFilesFromGlobalScope(project, GlobalSearchScope.projectScope(project))
-                }
-            }
-            else -> collectFilesFromGlobalScope(project, GlobalSearchScope.projectScope(project))
+        val files = linkedSetOf<VirtualFile>()
+
+        when (searchScope) {
+            is GlobalSearchScope -> files += collectFilesFromGlobalScope(project, searchScope)
+            is LocalSearchScope -> files += searchScope.virtualFiles.filterTo(linkedSetOf()) { isSerializationFile(it) }
+            else -> Unit
         }
+
+        val projectScope = GlobalSearchScope.projectScope(project)
+        files += collectFilesFromGlobalScope(project, projectScope)
+        files += collectFilesFromAssetsTree(project, projectScope)
+
+        return files
     }
 
     private fun collectFilesFromGlobalScope(project: Project, scope: GlobalSearchScope): Set<VirtualFile> {
@@ -469,6 +470,8 @@ class StarliteSPropertySerializedReferencesSearch :
     )
 
     private companion object {
+        val LOG = Logger.getInstance(StarliteSPropertySerializedReferencesSearch::class.java)
+
         const val HEADER_FILE_EXTENSION = "h"
         const val SOURCE_FILE_EXTENSION = "cc"
         const val PREFAB_FILE_EXTENSION = "prefab"
