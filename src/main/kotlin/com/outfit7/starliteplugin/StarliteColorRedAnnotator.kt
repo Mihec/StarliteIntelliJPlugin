@@ -47,8 +47,9 @@ class StarliteColorRedAnnotator : Annotator {
         for (match in STARLITE_COLOR_PATTERN.findAll(text)) {
             val colorName = match.groupValues[1].lowercase()
             val textAttributes = COLOR_TEXT_ATTRIBUTES[colorName] ?: continue
+            val colorKeywordRange = match.groups[1]?.range ?: continue
             matches += ColorMatch(
-                range = TextRange(match.range.first, match.range.last + 1),
+                range = TextRange(colorKeywordRange.first, colorKeywordRange.last + 1),
                 textAttributes = textAttributes,
             )
         }
@@ -71,7 +72,7 @@ class StarliteColorRedAnnotator : Annotator {
         val COLOR_MATCHES_IN_SESSION_KEY = Key.create<List<ColorMatch>>("starlite.color.annotator.matches")
 
         val STARLITE_COLOR_PATTERN = Regex(
-            """\b(?:Starlite|Startlite)::Color(?:::|\.)(Red|White|Brown|Black|Yellow|Cyan|Magenta)\b""",
+            """\b(?:(?:Starlite|Startlite)::)?Color(?:::|\.)(Red|White|Brown|Black|Yellow|Cyan|Magenta)\b""",
             RegexOption.IGNORE_CASE,
         )
 
