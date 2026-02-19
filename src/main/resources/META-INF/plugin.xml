@@ -30,6 +30,7 @@
                                  id="com.outfit7.starliteplugin.highlighting"
                                  displayName="Starlite Plugin"
                                  instance="com.outfit7.starliteplugin.StarliteHighlightConfigurable"/>
+        <postStartupActivity implementation="com.outfit7.starliteplugin.StarliteEnsureAutoAttachRunConfigurationStartupActivity"/>
         <toolWindow id="MyToolWindow" factoryClass="com.outfit7.starliteplugin.MyToolWindowFactory"
                     icon="AllIcons.Toolwindows.ToolWindowPalette"/>
         <configurationType implementation="com.outfit7.starliteplugin.StarliteAttachByProcessPathConfigurationType"/>

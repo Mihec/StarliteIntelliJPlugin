@@ -49,9 +49,11 @@ class StarliteAttachByProcessPathConfigurationFactory(
         return StarliteAttachByProcessPathRunConfiguration(
             project,
             this,
-            "Auto Attach (.Artifacts/CMakeBuilds)",
+            "Starlite Auto Attach (.Artifacts/CMakeBuilds)",
         )
     }
+
+    override fun getName(): String = "Auto Attach (.Artifacts/CMakeBuilds)"
 
     override fun getId(): String = "AttachByProcessPath"
 }
