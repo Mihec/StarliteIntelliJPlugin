@@ -4,6 +4,7 @@ import com.intellij.execution.ExecutionException
 import com.intellij.execution.configurations.RunProfileState
 import com.intellij.execution.configurations.RunProfile
 import com.intellij.execution.executors.DefaultDebugExecutor
+import com.intellij.execution.executors.DefaultRunExecutor
 import com.intellij.execution.configurations.RunnerSettings
 import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.execution.runners.GenericProgramRunner
@@ -16,7 +17,8 @@ class StarliteAttachByProcessPathProgramRunner : GenericProgramRunner<RunnerSett
     override fun getRunnerId(): String = RUNNER_ID
 
     override fun canRun(executorId: String, profile: RunProfile): Boolean {
-        return executorId == DefaultDebugExecutor.EXECUTOR_ID &&
+        return (executorId == DefaultDebugExecutor.EXECUTOR_ID ||
+            executorId == DefaultRunExecutor.EXECUTOR_ID) &&
             profile is StarliteAttachByProcessPathRunConfiguration
     }
 

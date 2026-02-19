@@ -9,17 +9,20 @@ import com.intellij.execution.configurations.RunConfiguration
 import com.intellij.execution.configurations.RunConfigurationBase
 import com.intellij.execution.configurations.RunProfileState
 import com.intellij.execution.configurations.RuntimeConfigurationError
-import com.intellij.execution.executors.DefaultDebugExecutor
 import com.intellij.execution.process.ProcessInfo
 import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.execution.runners.ProgramRunner
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.options.SettingsEditor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.util.UserDataHolderBase
+import com.intellij.ui.TextFieldWithHistory
+import com.intellij.xdebugger.attach.XAttachHost
 import com.intellij.xdebugger.attach.LocalAttachHost
 import com.intellij.xdebugger.attach.XAttachDebugger
 import com.intellij.xdebugger.attach.XAttachDebuggerProvider
@@ -73,10 +76,6 @@ class StarliteAttachByProcessPathRunConfiguration(
         executor: Executor,
         environment: ExecutionEnvironment,
     ): RunProfileState {
-        if (executor.id != DefaultDebugExecutor.EXECUTOR_ID) {
-            throw ExecutionException("Starlite Auto Attach can only be started with Debug.")
-        }
-
         val projectRootPath = project.basePath
             ?: throw ExecutionException("Project root path is unavailable.")
 
@@ -119,9 +118,31 @@ private class StarliteAttachByProcessPathState(
     override fun execute(
         executor: Executor,
         runner: ProgramRunner<*>,
-    ): ExecutionResult? {LOG.info("Execute attach start")
+    ): ExecutionResult? {
+        LOG.info("Execute attach start")
+        synchronized(UNSTARTED_ATTACH_DIALOG_LOCK) {
+            disposeActiveUnstartedAttachDialog()
+        }
         val artifactsRoot = normalizePath(File(projectRootPath, RELATIVE_ARTIFACTS_ROOT).path)
         val attachHost = LocalAttachHost.INSTANCE
+
+        runCatching { attachHost.getProcessList() }
+            .onFailure { error ->
+                LOG.debug("Failed to fetch process list before starting unstarted-process watcher", error)
+            }
+            .getOrNull()
+            ?.let { processes ->
+                val runningCandidates = findTargetProcesses(processes, artifactsRoot)
+                if (runningCandidates.isNotEmpty()) {
+                    val targetProcess = selectTargetProcess(runningCandidates, artifactsRoot)
+                    attachToProcess(attachHost, targetProcess)
+                    return null
+                }
+            }
+
+        if (tryStartUnstartedProcessAttach(artifactsRoot)) {
+            return null
+        }
 
         LOG.info("Waiting for process under '$artifactsRoot'")
         val candidateProcesses = waitForTargetProcesses(attachHost, artifactsRoot)
@@ -133,12 +154,108 @@ private class StarliteAttachByProcessPathState(
         }
         val targetProcess = selectTargetProcess(candidateProcesses, artifactsRoot)
 
+        attachToProcess(attachHost, targetProcess)
+        return null
+    }
+
+    private fun attachToProcess(attachHost: LocalAttachHost, targetProcess: ProcessInfo) {
         val debugger = findAttachDebugger(project, attachHost, targetProcess)
             ?: throw ExecutionException("No native attach debugger is available in this CLion instance.")
 
         LOG.info("Attaching debugger '${debugger.debuggerDisplayName}' to pid ${targetProcess.pid}")
         debugger.attachDebugSession(project, attachHost, targetProcess)
-        return null
+    }
+
+    private fun tryStartUnstartedProcessAttach(artifactsRootPath: String): Boolean {
+        return runCatching {
+            val attachHost = LocalAttachHost.INSTANCE
+            val availableDebuggers = computeCidrUnstartedAttachDebuggers(project, attachHost)
+            if (availableDebuggers.isEmpty()) {
+                return false
+            }
+
+            val debugger = selectPreferredDebugger(availableDebuggers)
+            val processMask = "*$artifactsRootPath*"
+            val dialogInstance = createCidrUnstartedAttachDialog(project, availableDebuggers)
+            configureCidrUnstartedAttachDialog(dialogInstance, processMask)
+            startCidrUnstartedAttachDialog(dialogInstance, debugger)
+            registerActiveUnstartedAttachDialog(dialogInstance)
+            LOG.info(
+                "Started CLion unstarted-process watcher with mask '$processMask' " +
+                    "using debugger '${debugger.debuggerDisplayName}'",
+            )
+            true
+        }.onFailure { error ->
+            LOG.warn("Failed to start CLion unstarted-process watcher, falling back to polling attach", error)
+        }.getOrDefault(false)
+    }
+
+    private fun computeCidrUnstartedAttachDebuggers(
+        project: Project,
+        attachHost: XAttachHost,
+    ): List<XAttachDebugger> {
+        val cidrKtClass = Class.forName("com.jetbrains.cidr.execution.debugger.CidrAttachToUnstartedProcessKt")
+        val computeMethod = cidrKtClass.getMethod(
+            "computeAvailableDebuggers",
+            Project::class.java,
+            XAttachHost::class.java,
+        )
+        @Suppress("UNCHECKED_CAST")
+        return computeMethod.invoke(null, project, attachHost) as? List<XAttachDebugger> ?: emptyList()
+    }
+
+    private fun createCidrUnstartedAttachDialog(
+        project: Project,
+        debuggers: List<XAttachDebugger>,
+    ): Any {
+        val dialogClass = Class.forName("com.jetbrains.cidr.execution.debugger.CidrAttachToUnstartedProcessDialog")
+        val constructor = dialogClass.getDeclaredConstructor(Project::class.java, List::class.java)
+        constructor.isAccessible = true
+        return constructor.newInstance(project, debuggers)
+    }
+
+    private fun configureCidrUnstartedAttachDialog(dialog: Any, processMask: String) {
+        val dialogClass = dialog.javaClass
+        val commandLineField = dialogClass.getDeclaredField("myCommandLine")
+        commandLineField.isAccessible = true
+        val commandLine = commandLineField.get(dialog) as? TextFieldWithHistory
+            ?: throw ExecutionException("Unable to configure CLion unstarted-process watcher command line.")
+        commandLine.text = processMask
+
+        val reopenField = dialogClass.getDeclaredField("myReopen")
+        reopenField.isAccessible = true
+        val reopenCheckBox = reopenField.get(dialog) as? javax.swing.JCheckBox
+        reopenCheckBox?.isSelected = false
+    }
+
+    private fun startCidrUnstartedAttachDialog(dialog: Any, debugger: XAttachDebugger) {
+        val dialogClass = dialog.javaClass
+        val startMethod = dialogClass.getDeclaredMethod("startWaiting", XAttachDebugger::class.java)
+        startMethod.isAccessible = true
+        startMethod.invoke(dialog, debugger)
+    }
+
+    private fun registerActiveUnstartedAttachDialog(dialog: Any) {
+        synchronized(UNSTARTED_ATTACH_DIALOG_LOCK) {
+            disposeActiveUnstartedAttachDialog()
+            ACTIVE_UNSTARTED_ATTACH_DIALOG = dialog
+        }
+    }
+
+    private fun disposeActiveUnstartedAttachDialog() {
+        val activeDialog = ACTIVE_UNSTARTED_ATTACH_DIALOG
+        if (activeDialog is Disposable) {
+            runCatching { Disposer.dispose(activeDialog) }
+                .onFailure { error ->
+                    LOG.debug("Failed to dispose previous CLion unstarted-process watcher dialog", error)
+                }
+        }
+        ACTIVE_UNSTARTED_ATTACH_DIALOG = null
+    }
+
+    private fun selectPreferredDebugger(debuggers: List<XAttachDebugger>): XAttachDebugger {
+        return debuggers.firstOrNull { it.javaClass.name.startsWith("com.jetbrains.cidr.") }
+            ?: debuggers.first()
     }
 
     private fun waitForTargetProcesses(
@@ -277,6 +394,9 @@ private class StarliteAttachByProcessPathState(
         const val RELATIVE_ARTIFACTS_ROOT = ".Artifacts/Build/cc_bin"
         const val WAIT_TIMEOUT_MS = 30_000L
         const val POLL_INTERVAL_MS = 500L
+        private val UNSTARTED_ATTACH_DIALOG_LOCK = Any()
+        @Volatile
+        private var ACTIVE_UNSTARTED_ATTACH_DIALOG: Any? = null
         private val LOG = Logger.getInstance(StarliteAttachByProcessPathState::class.java)
     }
 }
