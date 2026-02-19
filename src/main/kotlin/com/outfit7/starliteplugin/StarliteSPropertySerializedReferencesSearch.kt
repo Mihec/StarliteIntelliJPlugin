@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.core.JsonToken
 import com.intellij.openapi.application.QueryExecutorBase
 import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
@@ -144,8 +145,23 @@ class StarliteSPropertySerializedReferencesSearch :
 
     private fun collectFilesToScan(project: Project, searchScope: SearchScope): Set<VirtualFile> {
         return when (searchScope) {
-            is GlobalSearchScope -> collectFilesFromGlobalScope(project, searchScope)
-            is LocalSearchScope -> searchScope.virtualFiles.filterTo(linkedSetOf()) { isSerializationFile(it) }
+            is GlobalSearchScope -> {
+                val scopedFiles = collectFilesFromGlobalScope(project, searchScope)
+                if (scopedFiles.isNotEmpty()) {
+                    scopedFiles
+                } else {
+                    // C++ effective use-scope may exclude Assets; broaden so serialized usages can still be found.
+                    collectFilesFromGlobalScope(project, GlobalSearchScope.projectScope(project))
+                }
+            }
+            is LocalSearchScope -> {
+                val localFiles = searchScope.virtualFiles.filterTo(linkedSetOf()) { isSerializationFile(it) }
+                if (localFiles.isNotEmpty()) {
+                    localFiles
+                } else {
+                    collectFilesFromGlobalScope(project, GlobalSearchScope.projectScope(project))
+                }
+            }
             else -> collectFilesFromGlobalScope(project, GlobalSearchScope.projectScope(project))
         }
     }
@@ -154,7 +170,48 @@ class StarliteSPropertySerializedReferencesSearch :
         val files = linkedSetOf<VirtualFile>()
         files += FilenameIndex.getAllFilesByExt(project, PREFAB_FILE_EXTENSION, scope)
         files += FilenameIndex.getAllFilesByExt(project, DATA_FILE_EXTENSION, scope)
+        if (files.isEmpty()) {
+            files += collectFilesFromAssetsTree(project, scope)
+        }
         return files
+    }
+
+    private fun collectFilesFromAssetsTree(project: Project, scope: GlobalSearchScope): Set<VirtualFile> {
+        val basePath = project.basePath ?: return emptySet()
+        val projectDir = LocalFileSystem.getInstance().findFileByPath(basePath) ?: return emptySet()
+        val files = linkedSetOf<VirtualFile>()
+
+        VfsUtilCore.iterateChildrenRecursively(projectDir, null) { file ->
+            ProgressManager.checkCanceled()
+            if (file.isDirectory) {
+                return@iterateChildrenRecursively true
+            }
+            if (!isSerializationFile(file)) {
+                return@iterateChildrenRecursively true
+            }
+            if (!isUnderAssetsDirectory(file)) {
+                return@iterateChildrenRecursively true
+            }
+            if (!scope.contains(file)) {
+                return@iterateChildrenRecursively true
+            }
+
+            files += file
+            true
+        }
+
+        return files
+    }
+
+    private fun isUnderAssetsDirectory(file: VirtualFile): Boolean {
+        var current = file.parent
+        while (current != null) {
+            if (current.name.equals(ASSETS_DIRECTORY_NAME, ignoreCase = true)) {
+                return true
+            }
+            current = current.parent
+        }
+        return false
     }
 
     private fun isSerializationFile(file: VirtualFile): Boolean {
@@ -422,6 +479,7 @@ class StarliteSPropertySerializedReferencesSearch :
         const val SCRIPT_FIELD = "script"
         const val USER_FIELD = "user"
         const val GUID_FIELD = "guid"
+        const val ASSETS_DIRECTORY_NAME = "Assets"
 
         val JSON_FACTORY = JsonFactory()
         val SPROPERTY_MEMBER_PATTERN = Regex("""([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*])?\s*(?:=.*)?$""")
