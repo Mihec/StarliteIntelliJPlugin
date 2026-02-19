@@ -4,7 +4,7 @@ import com.intellij.lang.annotation.AnnotationHolder
 import com.intellij.lang.annotation.Annotator
 import com.intellij.lang.annotation.HighlightSeverity
 import com.intellij.openapi.editor.markup.TextAttributes
-import com.intellij.openapi.util.TextRange
+import com.intellij.openapi.util.Key
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
@@ -13,10 +13,12 @@ import java.awt.Font
 
 class StarliteSPropertyMemberAnnotator : Annotator {
     override fun annotate(element: PsiElement, holder: AnnotationHolder) {
-        val file = holder.currentAnnotationSession.file
-        if (element !== file) {
+        val session = holder.currentAnnotationSession
+        if (!isIdentifierElement(element)) {
             return
         }
+
+        val file = session.file
 
         val virtualFile = file.virtualFile ?: return
         val extension = virtualFile.extension?.lowercase() ?: return
@@ -24,12 +26,15 @@ class StarliteSPropertyMemberAnnotator : Annotator {
             return
         }
 
-        val memberNames = collectSPropertyMemberNames(file, virtualFile, extension)
+        val memberNames = session.getUserData(MEMBER_NAMES_IN_SESSION_KEY) ?: collectSPropertyMemberNames(
+            file,
+            virtualFile,
+            extension,
+        ).also { session.putUserData(MEMBER_NAMES_IN_SESSION_KEY, it) }
         if (memberNames.isEmpty()) {
             return
         }
 
-        val text = file.text
         val highlightTextAttributes = TextAttributes(
             StarliteHighlightSettings.getInstance().sPropertyMemberColor(),
             null,
@@ -37,29 +42,34 @@ class StarliteSPropertyMemberAnnotator : Annotator {
             null,
             Font.PLAIN,
         )
-        for (memberName in memberNames) {
-            val memberPattern = Regex("""\b${Regex.escape(memberName)}\b""")
-            for (match in memberPattern.findAll(text)) {
-                holder.newSilentAnnotation(HighlightSeverity.INFORMATION)
-                    .range(TextRange(match.range.first, match.range.last + 1))
-                    .enforcedTextAttributes(highlightTextAttributes)
-                    .create()
-            }
+
+        if (element.text in memberNames) {
+            holder.newSilentAnnotation(HighlightSeverity.INFORMATION)
+                .range(element)
+                .enforcedTextAttributes(highlightTextAttributes)
+                .create()
         }
+    }
+
+    private fun isIdentifierElement(element: PsiElement): Boolean {
+        if (element.firstChild != null) {
+            return false
+        }
+        return IDENTIFIER_PATTERN.matches(element.text)
     }
 
     private fun isSupportedCppFile(file: PsiFile, extension: String): Boolean {
         if (file.language.id != CPP_LANGUAGE_ID) {
             return false
         }
-        return extension == CPP_SOURCE_EXTENSION || extension == CPP_HEADER_EXTENSION
+        return extension in CPP_SOURCE_EXTENSIONS || extension in CPP_HEADER_EXTENSIONS
     }
 
     private fun collectSPropertyMemberNames(file: PsiFile, virtualFile: VirtualFile, extension: String): Set<String> {
         val names = linkedSetOf<String>()
         names += extractSPropertyMemberNames(file.text)
 
-        if (extension == CPP_SOURCE_EXTENSION) {
+        if (extension in CPP_SOURCE_EXTENSIONS) {
             val headerFile = findPairedHeaderFile(virtualFile) ?: return names
             val headerText = runCatching { VfsUtilCore.loadText(headerFile) }.getOrNull() ?: return names
             names += extractSPropertyMemberNames(headerText)
@@ -70,7 +80,11 @@ class StarliteSPropertyMemberAnnotator : Annotator {
 
     private fun findPairedHeaderFile(sourceFile: VirtualFile): VirtualFile? {
         val parent = sourceFile.parent ?: return null
-        return parent.findChild(sourceFile.nameWithoutExtension + ".$CPP_HEADER_EXTENSION")
+        val baseName = sourceFile.nameWithoutExtension
+        for (headerExtension in CPP_HEADER_EXTENSIONS) {
+            parent.findChild("$baseName.$headerExtension")?.let { return it }
+        }
+        return null
     }
 
     private fun extractSPropertyMemberNames(text: String): Set<String> {
@@ -101,7 +115,7 @@ class StarliteSPropertyMemberAnnotator : Annotator {
             }
 
             val declaration = text.substring(declarationStart, declarationEnd).trim()
-            val memberName = MEMBER_NAME_PATTERN.find(declaration)?.groupValues?.get(1)
+            val memberName = extractMemberNameFromDeclaration(declaration)
             if (!memberName.isNullOrEmpty()) {
                 names += memberName
             }
@@ -110,6 +124,18 @@ class StarliteSPropertyMemberAnnotator : Annotator {
         }
 
         return names
+    }
+
+    private fun extractMemberNameFromDeclaration(declaration: String): String? {
+        val declarationBeforeEquals = declaration.substringBefore('=').trim()
+        val declarationWithoutBraceInit = declarationBeforeEquals.replace(BRACE_INITIALIZER_SUFFIX_PATTERN, "").trim()
+
+        FUNCTION_POINTER_MEMBER_NAME_PATTERN.find(declarationWithoutBraceInit)?.let { match ->
+            return match.groupValues[1]
+        }
+
+        val declarationWithoutCtorInit = declarationWithoutBraceInit.replace(PAREN_INITIALIZER_SUFFIX_PATTERN, "").trim()
+        return SIMPLE_MEMBER_NAME_PATTERN.find(declarationWithoutCtorInit)?.groupValues?.get(1)
     }
 
     private fun findMatchingParenthesis(text: String, openIndex: Int): Int {
@@ -138,10 +164,16 @@ class StarliteSPropertyMemberAnnotator : Annotator {
 
     private companion object {
         const val CPP_LANGUAGE_ID = "ObjectiveC"
-        const val CPP_SOURCE_EXTENSION = "cc"
-        const val CPP_HEADER_EXTENSION = "h"
         const val SPROPERTY_MACRO = "SPROPERTY"
+        val MEMBER_NAMES_IN_SESSION_KEY = Key.create<Set<String>>("starlite.sproperty.annotator.memberNames")
 
-        val MEMBER_NAME_PATTERN = Regex("""([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*])?\s*(?:=.*)?$""")
+        val CPP_SOURCE_EXTENSIONS = setOf("cc", "cpp", "cxx")
+        val CPP_HEADER_EXTENSIONS = setOf("h", "hh", "hpp", "hxx")
+        val IDENTIFIER_PATTERN = Regex("""[A-Za-z_][A-Za-z0-9_]*""")
+
+        val BRACE_INITIALIZER_SUFFIX_PATTERN = Regex("""\{[^{}]*}\s*$""")
+        val PAREN_INITIALIZER_SUFFIX_PATTERN = Regex("""\([^()]*\)\s*$""")
+        val FUNCTION_POINTER_MEMBER_NAME_PATTERN = Regex("""\(\s*\*\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)""")
+        val SIMPLE_MEMBER_NAME_PATTERN = Regex("""([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*])?\s*$""")
     }
 }

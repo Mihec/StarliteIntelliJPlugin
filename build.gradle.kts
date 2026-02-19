@@ -7,6 +7,12 @@ plugins {
 group = "com.outfit7"
 version = "1.0-SNAPSHOT"
 
+java {
+    toolchain {
+        languageVersion.set(JavaLanguageVersion.of(21))
+    }
+}
+
 repositories {
     mavenCentral()
     intellijPlatform {
@@ -44,14 +50,20 @@ intellijPlatform {
 }
 
 tasks {
-    // Set the JVM compatibility versions
-    withType<JavaCompile> {
-        sourceCompatibility = "21"
-        targetCompatibility = "21"
+    // Keep Java bytecode target aligned with the configured toolchain.
+    withType<JavaCompile>().configureEach {
+        options.release.set(21)
+    }
+
+    // Avoid mutating files inside the IDE distribution under Gradle transforms cache during run/debug.
+    withType<org.jetbrains.intellij.platform.gradle.tasks.RunIdeTask>().configureEach {
+        systemProperty("ide.no.platform.update", true)
     }
 }
 
 kotlin {
+    jvmToolchain(21)
+
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
     }
