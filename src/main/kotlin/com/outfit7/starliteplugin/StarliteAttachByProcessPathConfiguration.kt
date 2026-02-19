@@ -15,27 +15,22 @@ import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.execution.runners.ProgramRunner
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.diagnostic.Logger
-import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.options.SettingsEditor
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.LabeledComponent
-import com.intellij.openapi.util.JDOMExternalizerUtil
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.xdebugger.attach.LocalAttachHost
 import com.intellij.xdebugger.attach.XAttachDebugger
 import com.intellij.xdebugger.attach.XAttachDebuggerProvider
-import org.jdom.Element
 import java.io.File
-import java.awt.BorderLayout
 import javax.swing.JComponent
 import javax.swing.JPanel
 
 class StarliteAttachByProcessPathConfigurationType :
     ConfigurationTypeBase(
         ID,
-        "Starlite Attach by Process Path",
-        "Attach native debugger to an already-running process by executable path",
+        "Starlite Auto Attach",
+        "Attach native debugger to a running process under .Artifacts/CMakeBuilds",
         AllIcons.Debugger.AttachToProcess,
     ) {
     init {
@@ -54,7 +49,7 @@ class StarliteAttachByProcessPathConfigurationFactory(
         return StarliteAttachByProcessPathRunConfiguration(
             project,
             this,
-            "Attach by Process Path",
+            "Auto Attach (.Artifacts/CMakeBuilds)",
         )
     }
 
@@ -67,8 +62,6 @@ class StarliteAttachByProcessPathRunConfiguration(
     name: String,
 ) : RunConfigurationBase<Any?>(project, factory, name) {
 
-    var processPath: String = ""
-
     override fun getConfigurationEditor(): SettingsEditor<out RunConfiguration> {
         return StarliteAttachByProcessPathSettingsEditor()
     }
@@ -78,79 +71,59 @@ class StarliteAttachByProcessPathRunConfiguration(
         environment: ExecutionEnvironment,
     ): RunProfileState {
         if (executor.id != DefaultDebugExecutor.EXECUTOR_ID) {
-            throw ExecutionException("Attach by Process Path can only be started with Debug.")
+            throw ExecutionException("Starlite Auto Attach can only be started with Debug.")
         }
-        val path = processPath.trim()
-        if (path.isEmpty()) {
-            throw ExecutionException("Process executable path is empty.")
-        }
-        return StarliteAttachByProcessPathState(project, path)
+
+        val projectRootPath = project.basePath
+            ?: throw ExecutionException("Project root path is unavailable.")
+
+        return StarliteAttachByProcessPathState(project, projectRootPath)
     }
 
     override fun checkConfiguration() {
-        if (processPath.trim().isEmpty()) {
-            throw RuntimeConfigurationError("Process executable path is empty.")
+        val projectRootPath = project.basePath
+            ?: throw RuntimeConfigurationError("Project root path is unavailable.")
+        val artifactsRoot = File(projectRootPath, RELATIVE_ARTIFACTS_ROOT)
+        if (!artifactsRoot.isDirectory) {
+            throw RuntimeConfigurationError(
+                "Expected directory does not exist: ${artifactsRoot.path}",
+            )
         }
     }
 
-    override fun readExternal(element: Element) {
-        super.readExternal(element)
-        processPath = JDOMExternalizerUtil.readField(element, PROCESS_PATH_FIELD, "") ?: ""
-    }
-
-    override fun writeExternal(element: Element) {
-        super.writeExternal(element)
-        JDOMExternalizerUtil.writeField(element, PROCESS_PATH_FIELD, processPath)
-    }
-
     private companion object {
-        const val PROCESS_PATH_FIELD = "processPath"
+        const val RELATIVE_ARTIFACTS_ROOT = ".Artifacts/CMakeBuilds"
     }
 }
 
 private class StarliteAttachByProcessPathSettingsEditor :
     SettingsEditor<StarliteAttachByProcessPathRunConfiguration>() {
 
-    private val processPathField = com.intellij.openapi.ui.TextFieldWithBrowseButton()
-    private val panel = JPanel(BorderLayout())
+    private val panel = JPanel()
 
-    init {
-        processPathField.addBrowseFolderListener(
-            "Executable Path",
-            "Select executable path to match against running processes.",
-            null,
-            FileChooserDescriptorFactory.createSingleFileNoJarsDescriptor(),
-        )
+    override fun resetEditorFrom(configuration: StarliteAttachByProcessPathRunConfiguration) = Unit
 
-        panel.add(
-            LabeledComponent.create(processPathField, "Executable path:"),
-            BorderLayout.NORTH,
-        )
-    }
-
-    override fun resetEditorFrom(configuration: StarliteAttachByProcessPathRunConfiguration) {
-        processPathField.text = configuration.processPath
-    }
-
-    override fun applyEditorTo(configuration: StarliteAttachByProcessPathRunConfiguration) {
-        configuration.processPath = processPathField.text.trim()
-    }
+    override fun applyEditorTo(configuration: StarliteAttachByProcessPathRunConfiguration) = Unit
 
     override fun createEditor(): JComponent = panel
 }
 
 private class StarliteAttachByProcessPathState(
     private val project: Project,
-    private val processPath: String,
+    private val projectRootPath: String,
 ) : RunProfileState {
 
     override fun execute(
         executor: Executor,
         runner: ProgramRunner<*>,
     ): ExecutionResult? {
+        val artifactsRoot = normalizePath(File(projectRootPath, RELATIVE_ARTIFACTS_ROOT).path)
         val attachHost = LocalAttachHost.INSTANCE
-        val targetProcess = findTargetProcess(attachHost.getProcessList(), processPath)
-            ?: throw ExecutionException("No running process found for executable path: $processPath")
+        val candidateProcesses = findTargetProcesses(attachHost.getProcessList(), artifactsRoot)
+        if (candidateProcesses.isEmpty()) {
+            throw ExecutionException("No running process found under: $artifactsRoot")
+        }
+        val targetProcess = selectTargetProcess(candidateProcesses, artifactsRoot)
 
         val debugger = findAttachDebugger(project, attachHost, targetProcess)
             ?: throw ExecutionException("No native attach debugger is available in this CLion instance.")
@@ -160,32 +133,45 @@ private class StarliteAttachByProcessPathState(
         return null
     }
 
-    private fun findTargetProcess(
+    private fun findTargetProcesses(
         processes: List<ProcessInfo>,
-        requestedPath: String,
-    ): ProcessInfo? {
-        val normalizedRequestedPath = normalizePath(requestedPath)
-        val allowNameFallback = requestedPath.indexOf('/') < 0 && requestedPath.indexOf('\\') < 0
-
-        return processes.firstOrNull { processInfo ->
+        artifactsRootPath: String,
+    ): List<ProcessInfo> {
+        return processes.filter { processInfo ->
             val executablePath = processInfo.executableCannonicalPath.orElse(null)
-            if (executablePath != null && pathsEqual(normalizePath(executablePath), normalizedRequestedPath)) {
-                return@firstOrNull true
+            if (executablePath != null && isPathUnderRoot(normalizePath(executablePath), artifactsRootPath)) {
+                return@filter true
             }
 
             val commandLine = processInfo.commandLine
             if (commandLine.isNotBlank()) {
                 val commandExecutable = extractExecutableFromCommandLine(commandLine)
-                if (commandExecutable != null && pathsEqual(normalizePath(commandExecutable), normalizedRequestedPath)) {
-                    return@firstOrNull true
+                if (commandExecutable != null &&
+                    isPathUnderRoot(normalizePath(commandExecutable), artifactsRootPath)
+                ) {
+                    return@filter true
                 }
             }
 
-            allowNameFallback && processInfo.executableName.equals(
-                requestedPath,
-                ignoreCase = SystemInfo.isWindows,
-            )
+            false
         }
+    }
+
+    private fun selectTargetProcess(
+        candidates: List<ProcessInfo>,
+        artifactsRootPath: String,
+    ): ProcessInfo {
+        if (candidates.size == 1) {
+            return candidates[0]
+        }
+
+        val selected = candidates.maxByOrNull { it.pid } ?: candidates[0]
+        val candidateSummary = candidates.joinToString { "${it.pid}:${it.executableDisplayName}" }
+        LOG.warn(
+            "Multiple processes detected under '$artifactsRootPath'. " +
+                "Attaching to pid ${selected.pid}. Candidates: $candidateSummary",
+        )
+        return selected
     }
 
     private fun findAttachDebugger(
@@ -229,15 +215,18 @@ private class StarliteAttachByProcessPathState(
         return if (SystemInfo.isWindows) normalized.replace('/', '\\') else normalized
     }
 
-    private fun pathsEqual(left: String, right: String): Boolean {
+    private fun isPathUnderRoot(path: String, root: String): Boolean {
+        val separator = if (SystemInfo.isWindows) '\\' else '/'
+        val rootWithSeparator = if (root.endsWith(separator)) root else root + separator
         return if (SystemInfo.isWindows) {
-            left.equals(right, ignoreCase = true)
+            path.startsWith(rootWithSeparator, ignoreCase = true)
         } else {
-            left == right
+            path.startsWith(rootWithSeparator)
         }
     }
 
-    companion object {
+    private companion object {
+        const val RELATIVE_ARTIFACTS_ROOT = ".Artifacts/CMakeBuilds"
         private val LOG = Logger.getInstance(StarliteAttachByProcessPathState::class.java)
     }
 }
