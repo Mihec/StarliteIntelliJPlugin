@@ -5,10 +5,13 @@ import com.intellij.lang.annotation.Annotator
 import com.intellij.lang.annotation.HighlightSeverity
 import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.openapi.util.Key
-import com.intellij.openapi.vfs.VfsUtilCore
+import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiManager
+import com.intellij.psi.SmartPointerManager
+import com.intellij.psi.SmartPsiElementPointer
 import java.awt.Font
 
 class StarliteSFunctionAnnotator : Annotator {
@@ -26,12 +29,17 @@ class StarliteSFunctionAnnotator : Annotator {
             return
         }
 
-        val functionNames = session.getUserData(FUNCTION_NAMES_IN_SESSION_KEY) ?: collectSFunctionNames(
+        val functionTargetsByName = session.getUserData(FUNCTION_TARGETS_IN_SESSION_KEY) ?: collectSFunctionTargets(
             file,
             virtualFile,
             extension,
-        ).also { session.putUserData(FUNCTION_NAMES_IN_SESSION_KEY, it) }
-        if (functionNames.isEmpty()) {
+        ).also { session.putUserData(FUNCTION_TARGETS_IN_SESSION_KEY, it) }
+        if (functionTargetsByName.isEmpty()) {
+            return
+        }
+
+        val targetsForElement = functionTargetsByName[element.text] ?: return
+        if (!shouldHighlightElement(element, targetsForElement)) {
             return
         }
 
@@ -43,12 +51,10 @@ class StarliteSFunctionAnnotator : Annotator {
             Font.PLAIN,
         )
 
-        if (element.text in functionNames) {
-            holder.newSilentAnnotation(HighlightSeverity.INFORMATION)
-                .range(element)
-                .enforcedTextAttributes(highlightTextAttributes)
-                .create()
-        }
+        holder.newSilentAnnotation(HighlightSeverity.INFORMATION)
+            .range(element)
+            .enforcedTextAttributes(highlightTextAttributes)
+            .create()
     }
 
     private fun isIdentifierElement(element: PsiElement): Boolean {
@@ -65,17 +71,41 @@ class StarliteSFunctionAnnotator : Annotator {
         return extension in CPP_SOURCE_EXTENSIONS || extension in CPP_HEADER_EXTENSIONS
     }
 
-    private fun collectSFunctionNames(file: PsiFile, virtualFile: VirtualFile, extension: String): Set<String> {
-        val names = linkedSetOf<String>()
-        names += extractSFunctionNames(file.text)
+    private fun collectSFunctionTargets(
+        file: PsiFile,
+        virtualFile: VirtualFile,
+        extension: String,
+    ): Map<String, List<SmartPsiElementPointer<PsiElement>>> {
+        val targetsByName = linkedMapOf<String, MutableList<SmartPsiElementPointer<PsiElement>>>()
+        val seenTargets = hashSetOf<String>()
+        val pointerManager = SmartPointerManager.getInstance(file.project)
+        val psiManager = PsiManager.getInstance(file.project)
 
-        if (extension in CPP_SOURCE_EXTENSIONS) {
-            val headerFile = findPairedHeaderFile(virtualFile) ?: return names
-            val headerText = runCatching { VfsUtilCore.loadText(headerFile) }.getOrNull() ?: return names
-            names += extractSFunctionNames(headerText)
+        fun collectFrom(psiFile: PsiFile, text: String) {
+            val psiVirtualFile = psiFile.virtualFile ?: return
+            for (declaration in extractSFunctionDeclarations(text)) {
+                val identifierElement = findIdentifierLeafAtRange(psiFile, declaration.nameRange, declaration.name) ?: continue
+                val targetKey = declaration.name + "@" + psiVirtualFile.path + ":" + identifierElement.textOffset
+                if (!seenTargets.add(targetKey)) {
+                    continue
+                }
+
+                targetsByName.getOrPut(declaration.name) { mutableListOf() }
+                    .add(pointerManager.createSmartPsiElementPointer(identifierElement))
+            }
         }
 
-        return names
+        collectFrom(file, file.text)
+
+        if (extension in CPP_SOURCE_EXTENSIONS) {
+            val headerFile = findPairedHeaderFile(virtualFile)
+            val headerPsiFile = headerFile?.let { psiManager.findFile(it) }
+            if (headerPsiFile != null) {
+                collectFrom(headerPsiFile, headerPsiFile.text)
+            }
+        }
+
+        return targetsByName
     }
 
     private fun findPairedHeaderFile(sourceFile: VirtualFile): VirtualFile? {
@@ -87,8 +117,54 @@ class StarliteSFunctionAnnotator : Annotator {
         return null
     }
 
-    private fun extractSFunctionNames(text: String): Set<String> {
-        val names = linkedSetOf<String>()
+    private fun shouldHighlightElement(
+        element: PsiElement,
+        targets: List<SmartPsiElementPointer<PsiElement>>,
+    ): Boolean {
+        if (matchesAnyTarget(element, targets)) {
+            return true
+        }
+
+        for (reference in element.references) {
+            val resolved = runCatching { reference.resolve() }.getOrNull() ?: continue
+            if (matchesAnyTarget(resolved, targets)) {
+                return true
+            }
+
+            val navigationElement = resolved.navigationElement
+            if (navigationElement !== resolved && matchesAnyTarget(navigationElement, targets)) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private fun matchesAnyTarget(
+        candidate: PsiElement,
+        targets: List<SmartPsiElementPointer<PsiElement>>,
+    ): Boolean {
+        val candidateRange = candidate.textRange ?: return false
+        val candidateFile = candidate.containingFile?.virtualFile ?: return false
+
+        for (target in targets) {
+            val targetElement = target.element ?: continue
+            val targetFile = targetElement.containingFile?.virtualFile ?: continue
+            if (candidateFile != targetFile) {
+                continue
+            }
+
+            val targetOffset = targetElement.textOffset
+            if (targetOffset >= candidateRange.startOffset && targetOffset < candidateRange.endOffset) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private fun extractSFunctionDeclarations(text: String): List<SFunctionDeclaration> {
+        val declarations = mutableListOf<SFunctionDeclaration>()
         var searchFrom = 0
 
         while (searchFrom < text.length) {
@@ -114,21 +190,50 @@ class StarliteSFunctionAnnotator : Annotator {
                 break
             }
 
-            val declaration = text.substring(declarationStart, declarationEnd).trim()
-            val functionNameCandidate = FUNCTION_NAME_PATTERN.findAll(declaration).lastOrNull()?.groupValues?.get(1)
-            val functionName = functionNameCandidate
-                ?.trim()
-                ?.trimStart('~')
-                ?.substringAfterLast("::")
-                ?.takeIf { it.isNotEmpty() && it !in NON_FUNCTION_TOKENS }
+            val declarationText = text.substring(declarationStart, declarationEnd).trimEnd()
+            val functionName = extractFunctionNameFromDeclaration(declarationText)
             if (functionName != null) {
-                names += functionName
+                declarations += SFunctionDeclaration(
+                    name = functionName.name,
+                    nameRange = TextRange(
+                        declarationStart + functionName.relativeRange.startOffset,
+                        declarationStart + functionName.relativeRange.endOffset,
+                    ),
+                )
             }
 
             searchFrom = declarationEnd + 1
         }
 
-        return names
+        return declarations
+    }
+
+    private fun extractFunctionNameFromDeclaration(declaration: String): IdentifierExtraction? {
+        val functionMatch = FUNCTION_NAME_PATTERN.findAll(declaration).lastOrNull() ?: return null
+        val functionGroup = functionMatch.groups[1] ?: return null
+        val rawName = functionGroup.value.trim()
+        if (rawName.isEmpty()) {
+            return null
+        }
+
+        val qualifierSeparatorIndex = rawName.lastIndexOf("::")
+        val baseNameStartInRaw = if (qualifierSeparatorIndex >= 0) qualifierSeparatorIndex + 2 else 0
+        val baseNameWithDestructor = rawName.substring(baseNameStartInRaw)
+        val destructorPrefixLength = if (baseNameWithDestructor.startsWith("~")) 1 else 0
+        val functionName = baseNameWithDestructor.substring(destructorPrefixLength)
+            .takeIf { it.isNotEmpty() && it !in NON_FUNCTION_TOKENS }
+            ?: return null
+
+        val absoluteStartInDeclaration = functionGroup.range.first + baseNameStartInRaw + destructorPrefixLength
+        val absoluteEndInDeclaration = absoluteStartInDeclaration + functionName.length
+        if (absoluteEndInDeclaration > declaration.length) {
+            return null
+        }
+
+        return IdentifierExtraction(
+            name = functionName,
+            relativeRange = TextRange(absoluteStartInDeclaration, absoluteEndInDeclaration),
+        )
     }
 
     private fun findDeclarationEnd(text: String, declarationStart: Int): Int {
@@ -167,10 +272,51 @@ class StarliteSFunctionAnnotator : Annotator {
         return index
     }
 
+    private fun findIdentifierLeafAtRange(
+        psiFile: PsiFile,
+        range: TextRange,
+        expectedName: String,
+    ): PsiElement? {
+        if (range.startOffset < 0 || range.endOffset > psiFile.textLength || range.startOffset >= range.endOffset) {
+            return null
+        }
+
+        var offset = range.startOffset
+        while (offset < range.endOffset) {
+            val element = psiFile.findElementAt(offset) ?: break
+            val elementRange = element.textRange ?: break
+
+            if (isIdentifierElement(element) &&
+                element.text == expectedName &&
+                elementRange.startOffset >= range.startOffset &&
+                elementRange.endOffset <= range.endOffset
+            ) {
+                return element
+            }
+
+            val nextOffset = elementRange.endOffset
+            offset = if (nextOffset <= offset) offset + 1 else nextOffset
+        }
+
+        return null
+    }
+
+    private data class SFunctionDeclaration(
+        val name: String,
+        val nameRange: TextRange,
+    )
+
+    private data class IdentifierExtraction(
+        val name: String,
+        val relativeRange: TextRange,
+    )
+
     private companion object {
         const val CPP_LANGUAGE_ID = "ObjectiveC"
         const val SFUNCTION_MACRO = "SFUNCTION"
-        val FUNCTION_NAMES_IN_SESSION_KEY = Key.create<Set<String>>("starlite.sfunction.annotator.functionNames")
+        val FUNCTION_TARGETS_IN_SESSION_KEY = Key.create<Map<String, List<SmartPsiElementPointer<PsiElement>>>>(
+            "starlite.sfunction.annotator.functionTargets",
+        )
 
         val CPP_SOURCE_EXTENSIONS = setOf("cc", "cpp", "cxx")
         val CPP_HEADER_EXTENSIONS = setOf("h", "hh", "hpp", "hxx")
