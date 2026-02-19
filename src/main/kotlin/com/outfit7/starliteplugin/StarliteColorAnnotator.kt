@@ -12,7 +12,7 @@ import com.intellij.ui.JBColor
 import java.awt.Color
 import java.awt.Font
 
-class StarliteColorRedAnnotator : Annotator {
+class StarliteColorAnnotator : Annotator {
     override fun annotate(element: PsiElement, holder: AnnotationHolder) {
         val session = holder.currentAnnotationSession
         if (element.firstChild != null) {
@@ -77,13 +77,17 @@ class StarliteColorRedAnnotator : Annotator {
         )
 
         val COLOR_TEXT_ATTRIBUTES = mapOf(
+            "clear" to textAttributes(JBColor.WHITE),
             "red" to textAttributes(JBColor.RED),
             "white" to textAttributes(JBColor.WHITE),
-            "brown" to textAttributes(JBColor(Color(0x8B4513), Color(0xD2A679))),
             "black" to textAttributes(JBColor.BLACK),
             "yellow" to textAttributes(JBColor.YELLOW),
             "cyan" to textAttributes(JBColor.CYAN),
-            "magenta" to textAttributes(JBColor.MAGENTA),
+            "blue" to textAttributes(color = JBColor.BLUE),
+            "gray" to textAttributes(color = JBColor.GRAY),
+            "green" to textAttributes(color = JBColor.GREEN),
+            "purple" to textAttributes(color = JBColor(Color(0x301934), Color(0xBF00FF))),
+
         )
 
         fun textAttributes(color: Color) = TextAttributes(color, null, null, null, Font.PLAIN)
