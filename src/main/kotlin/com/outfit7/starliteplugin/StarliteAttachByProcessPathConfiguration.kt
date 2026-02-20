@@ -14,6 +14,7 @@ import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.execution.runners.ProgramRunner
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.util.Disposer
@@ -22,11 +23,18 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.ui.TextFieldWithHistory
+import com.intellij.util.messages.MessageBusConnection
+import com.intellij.xdebugger.XDebugProcess
+import com.intellij.xdebugger.XDebugSession
+import com.intellij.xdebugger.XDebugSessionListener
+import com.intellij.xdebugger.XDebuggerManager
+import com.intellij.xdebugger.XDebuggerManagerListener
 import com.intellij.xdebugger.attach.XAttachHost
 import com.intellij.xdebugger.attach.LocalAttachHost
 import com.intellij.xdebugger.attach.XAttachDebugger
 import com.intellij.xdebugger.attach.XAttachDebuggerProvider
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JComponent
 import javax.swing.JPanel
 
@@ -122,9 +130,13 @@ private class StarliteAttachByProcessPathState(
         LOG.info("Execute attach start")
         synchronized(UNSTARTED_ATTACH_DIALOG_LOCK) {
             disposeActiveUnstartedAttachDialog()
+            disposePendingReattachConnection()
         }
         val artifactsRoot = normalizePath(File(projectRootPath, RELATIVE_ARTIFACTS_ROOT).path)
         val attachHost = LocalAttachHost.INSTANCE
+        if (registerReattachWhenDebuggerIdle(artifactsRoot)) {
+            return null
+        }
 
         runCatching { attachHost.getProcessList() }
             .onFailure { error ->
@@ -135,7 +147,7 @@ private class StarliteAttachByProcessPathState(
                 val runningCandidates = findTargetProcesses(processes, artifactsRoot)
                 if (runningCandidates.isNotEmpty()) {
                     val targetProcess = selectTargetProcess(runningCandidates, artifactsRoot)
-                    attachToProcess(attachHost, targetProcess)
+                    attachToProcess(attachHost, targetProcess, artifactsRoot)
                     return null
                 }
             }
@@ -154,16 +166,36 @@ private class StarliteAttachByProcessPathState(
         }
         val targetProcess = selectTargetProcess(candidateProcesses, artifactsRoot)
 
-        attachToProcess(attachHost, targetProcess)
+        attachToProcess(attachHost, targetProcess, artifactsRoot)
         return null
     }
 
-    private fun attachToProcess(attachHost: LocalAttachHost, targetProcess: ProcessInfo) {
+    private fun attachToProcess(
+        attachHost: LocalAttachHost,
+        targetProcess: ProcessInfo,
+        artifactsRootPath: String,
+    ) {
+        if (registerReattachWhenDebuggerIdle(artifactsRootPath)) {
+            LOG.info(
+                "Skipping immediate attach to pid ${targetProcess.pid} because another debug session is active.",
+            )
+            return
+        }
+
         val debugger = findAttachDebugger(project, attachHost, targetProcess)
             ?: throw ExecutionException("No native attach debugger is available in this CLion instance.")
 
+        val connection = registerReattachAfterSessionStops(targetProcess.pid, artifactsRootPath)
         LOG.info("Attaching debugger '${debugger.debuggerDisplayName}' to pid ${targetProcess.pid}")
-        debugger.attachDebugSession(project, attachHost, targetProcess)
+        try {
+            debugger.attachDebugSession(project, attachHost, targetProcess)
+        } catch (error: Exception) {
+            connection.disconnect()
+            synchronized(UNSTARTED_ATTACH_DIALOG_LOCK) {
+                clearPendingReattachConnectionIfSame(connection)
+            }
+            throw error
+        }
     }
 
     private fun tryStartUnstartedProcessAttach(artifactsRootPath: String): Boolean {
@@ -177,9 +209,18 @@ private class StarliteAttachByProcessPathState(
             val debugger = selectPreferredDebugger(availableDebuggers)
             val processMask = "*$artifactsRootPath*"
             val dialogInstance = createCidrUnstartedAttachDialog(project, availableDebuggers)
+            val reattachConnection = registerReattachAfterSessionStops(null, artifactsRootPath)
             configureCidrUnstartedAttachDialog(dialogInstance, processMask)
-            startCidrUnstartedAttachDialog(dialogInstance, debugger)
-            registerActiveUnstartedAttachDialog(dialogInstance)
+            try {
+                startCidrUnstartedAttachDialog(dialogInstance, debugger)
+                registerActiveUnstartedAttachDialog(dialogInstance)
+            } catch (error: Exception) {
+                reattachConnection.disconnect()
+                synchronized(UNSTARTED_ATTACH_DIALOG_LOCK) {
+                    clearPendingReattachConnectionIfSame(reattachConnection)
+                }
+                throw error
+            }
             LOG.info(
                 "Started CLion unstarted-process watcher with mask '$processMask' " +
                     "using debugger '${debugger.debuggerDisplayName}'",
@@ -251,6 +292,190 @@ private class StarliteAttachByProcessPathState(
                 }
         }
         ACTIVE_UNSTARTED_ATTACH_DIALOG = null
+    }
+
+    private fun registerReattachAfterSessionStops(
+        targetPid: Int?,
+        artifactsRootPath: String,
+    ): MessageBusConnection {
+        val connection = project.messageBus.connect()
+        synchronized(UNSTARTED_ATTACH_DIALOG_LOCK) {
+            registerPendingReattachConnection(connection)
+        }
+
+        val matchedProcess = AtomicBoolean(false)
+        connection.subscribe(
+            XDebuggerManager.TOPIC,
+            object : XDebuggerManagerListener {
+                override fun processStarted(debugProcess: XDebugProcess) {
+                    if (!shouldTrackAutoAttachProcess(debugProcess, targetPid, artifactsRootPath)) {
+                        return
+                    }
+                    if (!matchedProcess.compareAndSet(false, true)) {
+                        return
+                    }
+
+                    debugProcess.session.addSessionListener(
+                        object : XDebugSessionListener {
+                            override fun sessionStopped() {
+                                connection.disconnect()
+                                synchronized(UNSTARTED_ATTACH_DIALOG_LOCK) {
+                                    clearPendingReattachConnectionIfSame(connection)
+                                }
+                                restartUnstartedWatcherAfterSessionStop(artifactsRootPath)
+                            }
+                        },
+                    )
+                }
+            },
+        )
+
+        return connection
+    }
+
+    private fun shouldTrackAutoAttachProcess(
+        debugProcess: XDebugProcess,
+        targetPid: Int?,
+        artifactsRootPath: String,
+    ): Boolean {
+        val debugPid = extractDebugProcessPid(debugProcess)
+        if (targetPid != null) {
+            if (debugPid == null) {
+                LOG.debug(
+                    "Debug process pid is unavailable while matching target pid $targetPid; " +
+                        "tracking the first started debug session as fallback.",
+                )
+                return true
+            }
+            return debugPid == targetPid
+        }
+
+        if (debugPid == null) {
+            LOG.debug(
+                "Debug process pid is unavailable for unstarted-process auto-attach; " +
+                    "tracking the first started debug session as fallback.",
+            )
+            return true
+        }
+
+        return isPidUnderArtifactsRoot(debugPid, artifactsRootPath)
+    }
+
+    private fun restartUnstartedWatcherAfterSessionStop(artifactsRootPath: String) {
+        ApplicationManager.getApplication().invokeLater {
+            synchronized(UNSTARTED_ATTACH_DIALOG_LOCK) {
+                disposeActiveUnstartedAttachDialog()
+            }
+            runCatching { reattachWhenIdle(artifactsRootPath) }
+                .onFailure { error ->
+                    LOG.warn("Failed to restart auto-attach flow after session stop", error)
+                }
+        }
+    }
+
+    private fun reattachWhenIdle(artifactsRootPath: String) {
+        if (registerReattachWhenDebuggerIdle(artifactsRootPath)) {
+            return
+        }
+
+        val attachHost = LocalAttachHost.INSTANCE
+        val runningCandidates = runCatching { attachHost.getProcessList() }
+            .onFailure { error ->
+                LOG.debug("Failed to fetch process list while rearming auto-attach", error)
+            }
+            .getOrNull()
+            ?.let { findTargetProcesses(it, artifactsRootPath) }
+            ?: emptyList()
+        if (runningCandidates.isNotEmpty()) {
+            val targetProcess = selectTargetProcess(runningCandidates, artifactsRootPath)
+            attachToProcess(attachHost, targetProcess, artifactsRootPath)
+            return
+        }
+
+        if (!tryStartUnstartedProcessAttach(artifactsRootPath)) {
+            LOG.warn("Unable to rearm auto-attach watcher after debugger session stop.")
+        }
+    }
+
+    private fun registerReattachWhenDebuggerIdle(artifactsRootPath: String): Boolean {
+        if (!hasActiveDebugSessions()) {
+            return false
+        }
+
+        val connection = project.messageBus.connect()
+        synchronized(UNSTARTED_ATTACH_DIALOG_LOCK) {
+            registerPendingReattachConnection(connection)
+        }
+        val restarted = AtomicBoolean(false)
+        fun restartIfIdle() {
+            if (!hasActiveDebugSessions() && restarted.compareAndSet(false, true)) {
+                connection.disconnect()
+                synchronized(UNSTARTED_ATTACH_DIALOG_LOCK) {
+                    clearPendingReattachConnectionIfSame(connection)
+                }
+                restartUnstartedWatcherAfterSessionStop(artifactsRootPath)
+            }
+        }
+
+        connection.subscribe(
+            XDebuggerManager.TOPIC,
+            object : XDebuggerManagerListener {
+                override fun processStopped(debugProcess: XDebugProcess) {
+                    restartIfIdle()
+                }
+
+                override fun currentSessionChanged(previousSession: XDebugSession?, currentSession: XDebugSession?) {
+                    restartIfIdle()
+                }
+            },
+        )
+        restartIfIdle()
+        LOG.info("Active debugger session detected. Waiting for it to stop before auto-attach rearm.")
+        return true
+    }
+
+    private fun isPidUnderArtifactsRoot(pid: Int, artifactsRootPath: String): Boolean {
+        val processInfo = runCatching { LocalAttachHost.INSTANCE.getProcessList() }
+            .onFailure { error ->
+                LOG.debug("Failed to fetch process list while matching auto-attach pid $pid", error)
+            }
+            .getOrNull()
+            ?.firstOrNull { it.pid == pid }
+            ?: return false
+
+        return findTargetProcesses(listOf(processInfo), artifactsRootPath).isNotEmpty()
+    }
+
+    private fun hasActiveDebugSessions(): Boolean {
+        return XDebuggerManager.getInstance(project).debugSessions.isNotEmpty()
+    }
+
+    private fun extractDebugProcessPid(debugProcess: XDebugProcess): Int? {
+        val method = runCatching { debugProcess.javaClass.getMethod("getPid") }.getOrNull() ?: return null
+        val pidValue = runCatching { method.invoke(debugProcess) }.getOrNull() ?: return null
+        return (pidValue as? Number)?.toInt()
+    }
+
+    private fun registerPendingReattachConnection(connection: MessageBusConnection) {
+        disposePendingReattachConnection()
+        ACTIVE_PENDING_REATTACH_CONNECTION = connection
+    }
+
+    private fun clearPendingReattachConnectionIfSame(connection: MessageBusConnection) {
+        if (ACTIVE_PENDING_REATTACH_CONNECTION === connection) {
+            ACTIVE_PENDING_REATTACH_CONNECTION = null
+        }
+    }
+
+    private fun disposePendingReattachConnection() {
+        val activeConnection = ACTIVE_PENDING_REATTACH_CONNECTION
+        if (activeConnection != null) {
+            runCatching { activeConnection.disconnect() }
+                .onFailure { error ->
+                    LOG.debug("Failed to disconnect previous pending reattach listener", error)
+                }
+        }
+        ACTIVE_PENDING_REATTACH_CONNECTION = null
     }
 
     private fun selectPreferredDebugger(debuggers: List<XAttachDebugger>): XAttachDebugger {
@@ -397,6 +622,8 @@ private class StarliteAttachByProcessPathState(
         private val UNSTARTED_ATTACH_DIALOG_LOCK = Any()
         @Volatile
         private var ACTIVE_UNSTARTED_ATTACH_DIALOG: Any? = null
+        @Volatile
+        private var ACTIVE_PENDING_REATTACH_CONNECTION: MessageBusConnection? = null
         private val LOG = Logger.getInstance(StarliteAttachByProcessPathState::class.java)
     }
 }
