@@ -1,0 +1,12 @@
+{
+  "name": "SShader",
+  "scopeName": "source.mylang",
+  "fileTypes": ["shader"],
+  "grammars": [
+    {
+      "language": "SShader",
+      "scopeName": "source.mylang",
+      "path": "syntaxes/sShader.tmLanguage.json"
+    }
+  ]
+}

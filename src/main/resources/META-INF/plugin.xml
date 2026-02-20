@@ -21,6 +21,8 @@
          Read more: https://plugins.jetbrains.com/docs/intellij/plugin-compatibility.html -->
 
     <depends>com.intellij.modules.clion</depends>
+    <depends>org.jetbrains.plugins.textmate</depends>
+
     <resource-bundle>messages.MyMessageBundle</resource-bundle>
     <!-- Extensions defined by the plugin.
          Read more: https://plugins.jetbrains.com/docs/intellij/plugin-extension-points.html -->
@@ -44,6 +46,6 @@
         <referencesSearch implementation="com.outfit7.starliteplugin.StarliteSPropertySerializedReferencesSearch"/>
     </extensions>
     <extensions defaultExtensionNs="org.jetbrains.plugins.textmate">
-    <bundle path="textmate"/>
+        <bundledGrammars path="textmate"/>
     </extensions>
 </idea-plugin>

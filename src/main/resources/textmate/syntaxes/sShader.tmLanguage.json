@@ -1,0 +1,120 @@
+{
+  "name": "Sshader",
+  "scopeName": "source.sshader",
+  "fileTypes": ["shader"],
+  "patterns": [
+    { "include": "#sections" },
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#types" },
+    { "include": "#keywords" },
+    { "include": "#functions" },
+    { "include": "#properties" }
+  ],
+  "repository": {
+    "sections": {
+      "patterns": [
+        {
+          "begin": "^\\[(Vertex|Fragment|Geometry|Compute)\\]\\s*$",
+          "beginCaptures": {
+            "0": { "name": "entity.name.section.sshader" }
+          },
+          "end": "^(?=\\[)",
+          "patterns": [
+            { "include": "#preprocessor" },
+            { "include": "source.glsl" }
+          ]
+        },
+        {
+          "name": "entity.name.section.sshader",
+          "match": "\\[[A-Za-z0-9_]+\\]"
+        }
+      ]
+    },
+    "preprocessor": {
+      "patterns": [
+        {
+          "name": "keyword.control.preprocessor.sshader",
+          "match": "^\\s*#\\s*(define|if|ifdef|ifndef|elif|else|endif|include)\\b.*"
+        }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.sshader",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.sshader",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.sshader",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.sshader",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.sshader",
+          "match": "\\b\\d+(\\.\\d+)?\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.sshader",
+          "match": "\\b(vec[234]|ivec[234]|mat[234]|float|int|bool|void|sampler2D)\\b"
+        },
+        {
+          "name": "support.type.property.sshader",
+          "match": "\\b(Float|Vector|Color|Define|Texture2D)\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.sshader",
+          "match": "\\b(if|else|for|while|return|uniform|varying)\\b"
+        },
+        {
+          "name": "constant.language.boolean.sshader",
+          "match": "\\b(true|false|ON|OFF)\\b"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "entity.name.function.sshader",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
+        }
+      ]
+    },
+    "properties": {
+      "patterns": [
+        {
+          "name": "variable.other.property.sshader",
+          "match": "\"_[A-Za-z0-9_]+\""
+        }
+      ]
+    }
+  }
+}
