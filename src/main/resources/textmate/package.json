@@ -1,12 +1,25 @@
 {
-  "name": "SShader",
-  "scopeName": "source.mylang",
-  "fileTypes": ["shader"],
-  "grammars": [
-    {
-      "language": "SShader",
-      "scopeName": "source.mylang",
-      "path": "syntaxes/sShader.tmLanguage.json"
-    }
-  ]
+  "name": "sshader",
+  "version": "1.0.0",
+  "contributes": {
+    "languages": [
+      {
+        "id": "sshader",
+        "extensions": [
+          ".shader"
+        ],
+        "aliases": [
+          "sShader",
+          "sshader"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "sshader",
+        "scopeName": "source.sshader",
+        "path": "./syntaxes/sShader.tmLanguage.json"
+      }
+    ]
+  }
 }

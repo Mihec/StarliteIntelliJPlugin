@@ -1,3 +1,5 @@
+import java.io.File
+
 plugins {
     id("java")
     id("org.jetbrains.kotlin.jvm") version "2.1.20"
@@ -23,8 +25,14 @@ repositories {
 // Read more: https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin.html
 dependencies {
     intellijPlatform {
-        clion("2025.2.4") {
-            useInstaller = false
+        val localClion = File("/Applications/CLion.app")
+        if (localClion.isDirectory) {
+            local(localClion)
+        } else {
+            clion("2025.2.4") {
+                // Avoid running the IDE directly from Gradle transforms cache (immutable workspace).
+                useInstaller = true
+            }
         }
         testFramework(org.jetbrains.intellij.platform.gradle.TestFrameworkType.Platform)
 
@@ -34,8 +42,7 @@ dependencies {
 }
 
 intellijPlatform {
-    // CLion's searchable-options traversal fails with the archive distribution on macOS;
-    // disable it so buildPlugin can package the plugin ZIP reliably.
+    // Keep searchable options generation disabled for stable local packaging of this plugin.
     buildSearchableOptions.set(false)
 
     pluginConfiguration {
