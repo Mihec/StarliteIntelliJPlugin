@@ -16,7 +16,12 @@ object StarliteSShaderFormatter {
         "Property",
         "Pass",
     )
-    private const val INDENT = "    "
+    private const val GLSL_INDENT = "  "
+    private const val JSON_INDENT = "    "
+    private const val MAX_GLSL_LINE_LENGTH = 120
+    private val CONTROL_KEYWORDS_WITH_PAREN = Regex("""\b(if|for|while|switch)\s*\(""")
+    private val CONTROL_FLOW_PREFIX = Regex("""^(if|for|while|switch)\b""")
+    private val FUNCTION_SIGNATURE_LINE = Regex("""^[A-Za-z_][A-Za-z0-9_:\s<>\*\&,]*\)\s*$""")
 
     fun format(content: String): String {
         val normalized = content.replace("\r\n", "\n")
@@ -107,30 +112,405 @@ object StarliteSShaderFormatter {
         var indentLevel = 0
         var previousWasBlank = false
 
-        for (line in lines) {
-            val trimmed = line.trim()
-            if (trimmed.isEmpty()) {
-                if (!previousWasBlank && output.isNotEmpty()) {
-                    output.add("")
+        for (chunk in collectStageChunks(lines)) {
+            when (chunk) {
+                StageChunk.Blank -> {
+                    if (!previousWasBlank && output.isNotEmpty()) {
+                        output.add("")
+                    }
+                    previousWasBlank = true
                 }
-                previousWasBlank = true
-                continue
-            }
-            previousWasBlank = false
 
-            if (trimmed.startsWith("#")) {
-                output.add(trimmed)
-                continue
-            }
+                is StageChunk.Preprocessor -> {
+                    output.add(chunk.text.trim())
+                    previousWasBlank = false
+                }
 
-            val leadingClosers = countLeadingClosingBraces(trimmed)
-            val lineIndent = max(0, indentLevel - leadingClosers)
-            output.add(INDENT.repeat(lineIndent) + trimmed)
-            indentLevel = max(0, indentLevel + computeBraceDelta(trimmed))
+                is StageChunk.Statement -> {
+                    val normalized = normalizeStageStatement(chunk.text)
+                    if (normalized.isEmpty()) {
+                        continue
+                    }
+
+                    if (normalized == "{" && attachFunctionBraceToPreviousLine(output)) {
+                        indentLevel = max(0, indentLevel + 1)
+                        previousWasBlank = false
+                        continue
+                    }
+
+                    val leadingClosers = countLeadingClosingBraces(normalized)
+                    val lineIndent = max(0, indentLevel - leadingClosers)
+                    output.addAll(wrapStageStatement(normalized, lineIndent))
+                    indentLevel = max(0, indentLevel + computeBraceDelta(normalized))
+                    previousWasBlank = false
+                }
+            }
         }
 
         trimTrailingBlankLines(output)
         return output
+    }
+
+    private fun collectStageChunks(lines: List<String>): List<StageChunk> {
+        val chunks = mutableListOf<StageChunk>()
+        val codeBuffer = StringBuilder()
+
+        fun flushCodeBuffer() {
+            if (codeBuffer.isEmpty()) {
+                return
+            }
+            splitStageStatements(codeBuffer.toString()).forEach { statement ->
+                chunks.add(StageChunk.Statement(statement))
+            }
+            codeBuffer.setLength(0)
+        }
+
+        for (line in lines) {
+            val trimmed = line.trim()
+            when {
+                trimmed.isEmpty() -> {
+                    flushCodeBuffer()
+                    chunks.add(StageChunk.Blank)
+                }
+
+                trimmed.startsWith("#") -> {
+                    flushCodeBuffer()
+                    chunks.add(StageChunk.Preprocessor(trimmed))
+                }
+
+                trimmed.startsWith("//") -> {
+                    flushCodeBuffer()
+                    chunks.add(StageChunk.Statement(trimmed))
+                }
+
+                else -> {
+                    if (codeBuffer.isNotEmpty()) {
+                        codeBuffer.append('\n')
+                    }
+                    codeBuffer.append(trimmed)
+                }
+            }
+        }
+
+        flushCodeBuffer()
+        return chunks
+    }
+
+    private fun splitStageStatements(code: String): List<String> {
+        val statements = mutableListOf<String>()
+        val current = StringBuilder()
+        var index = 0
+        var parenDepth = 0
+        var inString = false
+        var escaped = false
+        var inLineComment = false
+        var inBlockComment = false
+
+        fun flushCurrent() {
+            val statement = current.toString().trim()
+            if (statement.isNotEmpty()) {
+                statements.add(statement)
+            }
+            current.setLength(0)
+        }
+
+        while (index < code.length) {
+            val ch = code[index]
+            val next = if (index + 1 < code.length) code[index + 1] else null
+
+            if (inLineComment) {
+                if (ch == '\n') {
+                    inLineComment = false
+                    flushCurrent()
+                } else {
+                    current.append(ch)
+                }
+                index++
+                continue
+            }
+
+            if (inBlockComment) {
+                current.append(ch)
+                if (ch == '*' && next == '/') {
+                    current.append('/')
+                    index++
+                    inBlockComment = false
+                }
+                index++
+                continue
+            }
+
+            if (!inString && ch == '/' && next == '/') {
+                if (current.isNotEmpty() && current.last() != ' ') {
+                    current.append(' ')
+                }
+                current.append("//")
+                inLineComment = true
+                index += 2
+                continue
+            }
+
+            if (!inString && ch == '/' && next == '*') {
+                if (current.isNotEmpty() && current.last() != ' ') {
+                    current.append(' ')
+                }
+                current.append("/*")
+                inBlockComment = true
+                index += 2
+                continue
+            }
+
+            if (ch == '"' && !escaped) {
+                inString = !inString
+                current.append(ch)
+                index++
+                continue
+            }
+
+            if (inString) {
+                current.append(ch)
+                escaped = ch == '\\' && !escaped
+                if (ch != '\\') {
+                    escaped = false
+                }
+                index++
+                continue
+            }
+
+            when (ch) {
+                '\n', '\t', '\r', ' ' -> appendCollapsedWhitespace(current)
+                '(' -> {
+                    parenDepth++
+                    current.append(ch)
+                }
+
+                ')' -> {
+                    if (parenDepth > 0) {
+                        parenDepth--
+                    }
+                    current.append(ch)
+                }
+
+                ';' -> {
+                    current.append(ch)
+                    if (parenDepth == 0) {
+                        flushCurrent()
+                    }
+                }
+
+                '{', '}' -> {
+                    current.append(ch)
+                    if (parenDepth == 0) {
+                        flushCurrent()
+                    }
+                }
+
+                else -> current.append(ch)
+            }
+
+            index++
+        }
+
+        flushCurrent()
+        return statements
+    }
+
+    private fun normalizeStageStatement(statement: String): String {
+        val trimmed = statement.trim()
+        if (trimmed.isEmpty()) {
+            return ""
+        }
+        if (trimmed.startsWith("//")) {
+            return trimmed
+        }
+
+        val output = StringBuilder(trimmed.length)
+        var index = 0
+        var inString = false
+        var escaped = false
+        var inLineComment = false
+        var inBlockComment = false
+
+        while (index < trimmed.length) {
+            val ch = trimmed[index]
+            val next = if (index + 1 < trimmed.length) trimmed[index + 1] else null
+
+            if (inLineComment) {
+                output.append(ch)
+                index++
+                continue
+            }
+
+            if (inBlockComment) {
+                output.append(ch)
+                if (ch == '*' && next == '/') {
+                    output.append('/')
+                    index++
+                    inBlockComment = false
+                }
+                index++
+                continue
+            }
+
+            if (!inString && ch == '/' && next == '/') {
+                trimTrailingSpaces(output)
+                if (output.isNotEmpty()) {
+                    output.append(' ')
+                }
+                output.append("//")
+                inLineComment = true
+                index += 2
+                continue
+            }
+
+            if (!inString && ch == '/' && next == '*') {
+                trimTrailingSpaces(output)
+                if (output.isNotEmpty() && output.last() != ' ') {
+                    output.append(' ')
+                }
+                output.append("/*")
+                inBlockComment = true
+                index += 2
+                continue
+            }
+
+            if (ch == '"' && !escaped) {
+                inString = !inString
+                output.append(ch)
+                index++
+                continue
+            }
+
+            if (inString) {
+                output.append(ch)
+                escaped = ch == '\\' && !escaped
+                if (ch != '\\') {
+                    escaped = false
+                }
+                index++
+                continue
+            }
+
+            when {
+                ch.isWhitespace() -> appendCollapsedWhitespace(output)
+                ch == ';' -> {
+                    trimTrailingSpaces(output)
+                    output.append(';')
+                }
+
+                ch == ',' -> {
+                    trimTrailingSpaces(output)
+                    output.append(',')
+                    output.append(' ')
+                }
+
+                ch == ')' || ch == ']' -> {
+                    trimTrailingSpaces(output)
+                    output.append(ch)
+                }
+
+                ch == '(' || ch == '[' -> output.append(ch)
+                ch == '{' -> {
+                    trimTrailingSpaces(output)
+                    if (output.isNotEmpty() && output.last() != ' ') {
+                        output.append(' ')
+                    }
+                    output.append('{')
+                }
+
+                ch == '}' -> {
+                    trimTrailingSpaces(output)
+                    output.append('}')
+                }
+
+                else -> output.append(ch)
+            }
+
+            index++
+        }
+
+        var normalized = output.toString().trim()
+        normalized = CONTROL_KEYWORDS_WITH_PAREN.replace(normalized) { match ->
+            "${match.groupValues[1]} ("
+        }
+        normalized = normalized.replace(Regex("""\s+\)"""), ")")
+        normalized = normalized.replace(Regex("""\s+;"""), ";")
+        normalized = normalized.replace(Regex(""",\s+"""), ", ")
+        return normalized
+    }
+
+    private fun appendCollapsedWhitespace(builder: StringBuilder) {
+        if (builder.isNotEmpty() && builder.last() != ' ') {
+            builder.append(' ')
+        }
+    }
+
+    private fun wrapStageStatement(statement: String, indentLevel: Int): List<String> {
+        val baseIndent = GLSL_INDENT.repeat(indentLevel)
+        if (baseIndent.length + statement.length <= MAX_GLSL_LINE_LENGTH) {
+            return listOf(baseIndent + statement)
+        }
+
+        val tokens = statement.split(' ').filter { it.isNotEmpty() }
+        if (tokens.size < 2) {
+            return listOf(baseIndent + statement)
+        }
+
+        val wrapped = mutableListOf<String>()
+        var prefix = baseIndent
+        var current = StringBuilder()
+        val continuationIndent = GLSL_INDENT.repeat(indentLevel + 1)
+
+        for (token in tokens) {
+            if (current.isEmpty()) {
+                current.append(token)
+                continue
+            }
+
+            val candidateLength = prefix.length + current.length + 1 + token.length
+            if (candidateLength <= MAX_GLSL_LINE_LENGTH) {
+                current.append(' ').append(token)
+            } else {
+                wrapped.add(prefix + current.toString())
+                prefix = continuationIndent
+                current = StringBuilder(token)
+            }
+        }
+
+        if (current.isNotEmpty()) {
+            wrapped.add(prefix + current.toString())
+        }
+
+        return wrapped
+    }
+
+    private fun attachFunctionBraceToPreviousLine(output: MutableList<String>): Boolean {
+        val lastIndex = output.indexOfLast { it.isNotBlank() }
+        if (lastIndex < 0) {
+            return false
+        }
+        val previous = output[lastIndex]
+        val previousTrimmed = previous.trim()
+        if (!isFunctionSignature(previousTrimmed)) {
+            return false
+        }
+
+        val merged = previous.trimEnd() + " {"
+        if (merged.length > MAX_GLSL_LINE_LENGTH) {
+            return false
+        }
+        output[lastIndex] = merged
+        return true
+    }
+
+    private fun isFunctionSignature(line: String): Boolean {
+        if (!line.endsWith(')')) {
+            return false
+        }
+        if (CONTROL_FLOW_PREFIX.containsMatchIn(line)) {
+            return false
+        }
+        return FUNCTION_SIGNATURE_LINE.matches(line)
     }
 
     private fun formatJsonSectionLines(lines: List<String>): List<String> {
@@ -153,7 +533,7 @@ object StarliteSShaderFormatter {
                 lines.add("{")
                 root.entries.forEachIndexed { index, (key, value) ->
                     val comma = if (index < root.entries.lastIndex) "," else ""
-                    lines.add("$INDENT$key: ${renderCompactJson(value)}$comma")
+                    lines.add("$JSON_INDENT$key: ${renderCompactJson(value)}$comma")
                 }
                 lines.add("}")
                 lines
@@ -164,7 +544,7 @@ object StarliteSShaderFormatter {
                 lines.add("[")
                 root.values.forEachIndexed { index, value ->
                     val comma = if (index < root.values.lastIndex) "," else ""
-                    lines.add("$INDENT${renderCompactJson(value)}$comma")
+                    lines.add("$JSON_INDENT${renderCompactJson(value)}$comma")
                 }
                 lines.add("]")
                 lines
@@ -263,10 +643,28 @@ object StarliteSShaderFormatter {
         }
     }
 
+    private fun trimTrailingSpaces(builder: StringBuilder) {
+        while (builder.isNotEmpty() && builder.last().isWhitespace()) {
+            builder.setLength(builder.length - 1)
+        }
+    }
+
     private fun trimTrailingBlankLines(lines: MutableList<String>) {
         while (lines.isNotEmpty() && lines.last().isEmpty()) {
             lines.removeAt(lines.lastIndex)
         }
+    }
+
+    private sealed interface StageChunk {
+        data object Blank : StageChunk
+
+        data class Preprocessor(
+            val text: String,
+        ) : StageChunk
+
+        data class Statement(
+            val text: String,
+        ) : StageChunk
     }
 
     private sealed interface JsonValue
