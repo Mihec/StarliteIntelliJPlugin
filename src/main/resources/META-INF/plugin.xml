@@ -44,6 +44,8 @@
                    implementationClass="com.outfit7.starliteplugin.StarliteSPropertyMemberAnnotator"/>
         <annotator language="ObjectiveC"
                    implementationClass="com.outfit7.starliteplugin.StarliteSFunctionAnnotator"/>
+        <annotator language="textmate"
+                   implementationClass="com.outfit7.starliteplugin.StarliteShaderBuiltinFunctionAnnotator"/>
         <referencesSearch implementation="com.outfit7.starliteplugin.StarliteSPropertySerializedReferencesSearch"/>
         <textmate.bundleProvider implementation="com.outfit7.starliteplugin.SShaderTextMateBundleProvider"/>
         <externalFormatProcessor implementation="com.outfit7.starliteplugin.StarliteSShaderExternalFormatProcessor"/>

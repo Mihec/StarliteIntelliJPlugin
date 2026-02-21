@@ -21,6 +21,7 @@ class SShaderTextMateBundleProvider : TextMateBundleProvider {
         val resources = listOf(
             PACKAGE_RESOURCE_PATH to extractedBundlePath.resolve("package.json"),
             GRAMMAR_RESOURCE_PATH to extractedBundlePath.resolve("syntaxes/sShader.tmLanguage.json"),
+            GLSL_GRAMMAR_RESOURCE_PATH to extractedBundlePath.resolve("syntaxes/source.glsl.tmLanguage.json"),
         )
 
         if (resources.all { (_, targetPath) -> Files.isRegularFile(targetPath) }) {
@@ -50,6 +51,7 @@ class SShaderTextMateBundleProvider : TextMateBundleProvider {
         const val BUNDLE_NAME = "sShader"
         const val PACKAGE_RESOURCE_PATH = "textmate/package.json"
         const val GRAMMAR_RESOURCE_PATH = "textmate/syntaxes/sShader.tmLanguage.json"
+        const val GLSL_GRAMMAR_RESOURCE_PATH = "textmate/syntaxes/source.glsl.tmLanguage.json"
         val LOG = Logger.getInstance(SShaderTextMateBundleProvider::class.java)
     }
 }
