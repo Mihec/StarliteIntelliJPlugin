@@ -19,6 +19,10 @@
         "language": "sshader",
         "scopeName": "source.sshader",
         "path": "./syntaxes/sShader.tmLanguage.json"
+      },
+      {
+        "scopeName": "source.glsl",
+        "path": "./syntaxes/source.glsl.tmLanguage.json"
       }
     ]
   }

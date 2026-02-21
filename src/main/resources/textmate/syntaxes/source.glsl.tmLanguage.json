@@ -1,0 +1,96 @@
+{
+  "name": "GLSL (Starlite)",
+  "scopeName": "source.glsl",
+  "patterns": [
+    { "include": "#preprocessor" },
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#types" },
+    { "include": "#qualifiers" },
+    { "include": "#keywords" },
+    { "include": "#functions" }
+  ],
+  "repository": {
+    "preprocessor": {
+      "patterns": [
+        {
+          "name": "keyword.control.preprocessor.glsl",
+          "match": "^\\s*#\\s*(define|if|ifdef|ifndef|elif|else|endif|include|pragma|version|extension|line|error)\\b.*"
+        }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.glsl",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.glsl",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.glsl",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.glsl",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.glsl",
+          "match": "\\b(?:0x[0-9A-Fa-f]+|\\d+\\.\\d+(?:[eE][+-]?\\d+)?|\\d+(?:[eE][+-]?\\d+)?|\\.\\d+(?:[eE][+-]?\\d+)?)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.glsl",
+          "match": "\\b(?:void|bool|int|uint|float|double|bvec[234]|ivec[234]|uvec[234]|vec[234]|dvec[234]|mat[234]|mat[234]x[234]|sampler1D|sampler2D|sampler3D|samplerCube|sampler2DShadow|samplerCubeShadow|sampler2DArray|sampler2DArrayShadow|isampler2D|usampler2D|image2D|iimage2D|uimage2D|atomic_uint)\\b"
+        }
+      ]
+    },
+    "qualifiers": {
+      "patterns": [
+        {
+          "name": "storage.modifier.glsl",
+          "match": "\\b(?:const|in|out|inout|uniform|buffer|shared|centroid|patch|sample|flat|smooth|noperspective|layout|precision|highp|mediump|lowp|invariant|coherent|volatile|restrict|readonly|writeonly)\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.glsl",
+          "match": "\\b(?:if|else|for|while|do|switch|case|default|break|continue|return|discard|struct)\\b"
+        },
+        {
+          "name": "constant.language.boolean.glsl",
+          "match": "\\b(?:true|false)\\b"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "entity.name.function.glsl",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
+        }
+      ]
+    }
+  }
+}
