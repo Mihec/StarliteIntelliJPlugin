@@ -45,5 +45,17 @@
                    implementationClass="com.outfit7.starliteplugin.StarliteSFunctionAnnotator"/>
         <referencesSearch implementation="com.outfit7.starliteplugin.StarliteSPropertySerializedReferencesSearch"/>
         <textmate.bundleProvider implementation="com.outfit7.starliteplugin.SShaderTextMateBundleProvider"/>
+        <externalFormatProcessor implementation="com.outfit7.starliteplugin.StarliteSShaderExternalFormatProcessor"/>
     </extensions>
+
+    <actions>
+        <action id="com.outfit7.starliteplugin.FormatSShader"
+                class="com.outfit7.starliteplugin.StarliteFormatSShaderAction"
+                text="Format SShader File"
+                description="Format .shader file with GLSL-aware stage sections">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+        </action>
+    </actions>
 </idea-plugin>
