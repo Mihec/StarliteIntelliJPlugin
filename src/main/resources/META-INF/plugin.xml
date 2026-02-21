@@ -46,6 +46,7 @@
                    implementationClass="com.outfit7.starliteplugin.StarliteSFunctionAnnotator"/>
         <annotator language="textmate"
                    implementationClass="com.outfit7.starliteplugin.StarliteShaderBuiltinFunctionAnnotator"/>
+        <gotoDeclarationHandler implementation="com.outfit7.starliteplugin.StarliteShaderGotoDeclarationHandler"/>
         <referencesSearch implementation="com.outfit7.starliteplugin.StarliteSPropertySerializedReferencesSearch"/>
         <textmate.bundleProvider implementation="com.outfit7.starliteplugin.SShaderTextMateBundleProvider"/>
         <externalFormatProcessor implementation="com.outfit7.starliteplugin.StarliteSShaderExternalFormatProcessor"/>
