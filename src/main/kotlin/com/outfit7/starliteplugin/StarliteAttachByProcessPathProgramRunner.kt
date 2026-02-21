@@ -19,7 +19,8 @@ class StarliteAttachByProcessPathProgramRunner : GenericProgramRunner<RunnerSett
     override fun canRun(executorId: String, profile: RunProfile): Boolean {
         return (executorId == DefaultDebugExecutor.EXECUTOR_ID ||
             executorId == DefaultRunExecutor.EXECUTOR_ID) &&
-            profile is StarliteAttachByProcessPathRunConfiguration
+            (profile is StarliteAttachByProcessPathRunConfiguration ||
+                profile is StarliteAttachRunningProcessRunConfiguration)
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
