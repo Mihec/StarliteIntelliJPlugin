@@ -11,6 +11,7 @@ object StarliteSShaderFormatter {
         "FragmentShader",
         "Geometry",
         "Compute",
+        "Varying",
     )
     private val JSON_SECTION_NAMES = setOf(
         "Property",
