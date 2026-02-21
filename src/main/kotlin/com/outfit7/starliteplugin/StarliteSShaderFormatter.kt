@@ -1,5 +1,10 @@
 package com.outfit7.starliteplugin
 
+import com.intellij.openapi.application.PathManager
+import com.intellij.openapi.util.SystemInfo
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
 import kotlin.math.max
 
 object StarliteSShaderFormatter {
@@ -23,6 +28,16 @@ object StarliteSShaderFormatter {
     private val CONTROL_KEYWORDS_WITH_PAREN = Regex("""\b(if|for|while|switch)\s*\(""")
     private val CONTROL_FLOW_PREFIX = Regex("""^(if|for|while|switch)\b""")
     private val FUNCTION_SIGNATURE_LINE = Regex("""^[A-Za-z_][A-Za-z0-9_:\s<>\*\&,]*\)\s*$""")
+    private const val CLANG_FORMAT_TIMEOUT_SECONDS = 3L
+    private const val CLANG_FORMAT_ASSUMED_FILENAME = "shader_stage.cpp"
+    private const val CLANG_FORMAT_STYLE =
+        "{BasedOnStyle: LLVM, IndentWidth: 2, ContinuationIndentWidth: 2, ColumnLimit: 120, " +
+            "BreakBeforeBraces: Attach, SpaceBeforeParens: ControlStatements, " +
+            "AllowShortBlocksOnASingleLine: Always, " +
+            "AllowShortFunctionsOnASingleLine: Inline, " +
+            "AllowShortIfStatementsOnASingleLine: AllIfsAndElse, " +
+            "AllowShortLoopsOnASingleLine: true}"
+    private val CLANG_FORMAT_EXECUTABLE: String? by lazy { resolveClangFormatExecutable() }
 
     fun format(content: String): String {
         val normalized = content.replace("\r\n", "\n")
@@ -109,6 +124,8 @@ object StarliteSShaderFormatter {
     }
 
     private fun formatStageSectionLines(lines: List<String>): List<String> {
+        tryFormatStageSectionWithClangFormat(lines)?.let { return it }
+
         val output = mutableListOf<String>()
         var indentLevel = 0
         var previousWasBlank = false
@@ -150,6 +167,105 @@ object StarliteSShaderFormatter {
 
         trimTrailingBlankLines(output)
         return output
+    }
+
+    private fun tryFormatStageSectionWithClangFormat(lines: List<String>): List<String>? {
+        val executable = CLANG_FORMAT_EXECUTABLE ?: return null
+        val input = lines.joinToString("\n")
+        if (input.isBlank()) {
+            return emptyList()
+        }
+
+        val process = runCatching {
+            ProcessBuilder(
+                executable,
+                "--assume-filename=$CLANG_FORMAT_ASSUMED_FILENAME",
+                "--style=$CLANG_FORMAT_STYLE",
+            )
+                .redirectErrorStream(true)
+                .start()
+        }.getOrNull() ?: return null
+
+        runCatching {
+            process.outputStream.bufferedWriter(StandardCharsets.UTF_8).use { writer ->
+                writer.write(input)
+            }
+        }.onFailure {
+            process.destroyForcibly()
+            return null
+        }
+
+        val finished = runCatching {
+            process.waitFor(CLANG_FORMAT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        }.getOrDefault(false)
+        if (!finished) {
+            process.destroyForcibly()
+            return null
+        }
+
+        if (process.exitValue() != 0) {
+            return null
+        }
+
+        val outputText = runCatching {
+            process.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+        }.getOrNull() ?: return null
+
+        val formatted = outputText.replace("\r\n", "\n").split('\n').toMutableList()
+        trimTrailingBlankLines(formatted)
+        return formatted
+    }
+
+    private fun resolveClangFormatExecutable(): String? {
+        findExecutableOnPath("clang-format")?.let { return it }
+
+        val ideHome = PathManager.getHomePath()
+        val bundledRelativePath = when {
+            SystemInfo.isMac && isArm64Architecture() ->
+                "plugins/clion-radler/DotFiles/macos-arm64/clang-format"
+
+            SystemInfo.isMac ->
+                "plugins/clion-radler/DotFiles/macos-x64/clang-format"
+
+            SystemInfo.isLinux ->
+                "plugins/clion-radler/DotFiles/linux-x64/clang-format"
+
+            SystemInfo.isWindows ->
+                "plugins/clion-radler/DotFiles/windows-x86/clang-format.exe"
+
+            else -> null
+        } ?: return null
+
+        val bundledBinary = File(ideHome, bundledRelativePath)
+        return bundledBinary.absolutePath.takeIf { bundledBinary.isFile && bundledBinary.canExecute() }
+    }
+
+    private fun findExecutableOnPath(executableName: String): String? {
+        val path = System.getenv("PATH") ?: return null
+        val extensions = if (SystemInfo.isWindows) {
+            listOf("", ".exe", ".cmd", ".bat")
+        } else {
+            listOf("")
+        }
+
+        for (directoryPath in path.split(File.pathSeparatorChar)) {
+            if (directoryPath.isBlank()) {
+                continue
+            }
+            val directory = File(directoryPath)
+            for (extension in extensions) {
+                val candidate = File(directory, executableName + extension)
+                if (candidate.isFile && candidate.canExecute()) {
+                    return candidate.absolutePath
+                }
+            }
+        }
+        return null
+    }
+
+    private fun isArm64Architecture(): Boolean {
+        val arch = System.getProperty("os.arch").lowercase()
+        return arch.contains("aarch64") || arch.contains("arm64")
     }
 
     private fun collectStageChunks(lines: List<String>): List<StageChunk> {
