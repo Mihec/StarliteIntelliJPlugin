@@ -38,6 +38,7 @@ object StarliteSShaderFormatter {
             "AllowShortIfStatementsOnASingleLine: AllIfsAndElse, " +
             "AllowShortLoopsOnASingleLine: true}"
     private val CLANG_FORMAT_EXECUTABLE: String? by lazy { resolveClangFormatExecutable() }
+    private val ALLOW_STAGE_FORMATTER_FALLBACK = false
 
     fun format(content: String): String {
         val normalized = content.replace("\r\n", "\n")
@@ -125,6 +126,12 @@ object StarliteSShaderFormatter {
 
     private fun formatStageSectionLines(lines: List<String>): List<String> {
         tryFormatStageSectionWithClangFormat(lines)?.let { return it }
+        if (!ALLOW_STAGE_FORMATTER_FALLBACK) {
+            throw IllegalStateException(
+                "GLSL stage formatting requires clang-format. " +
+                    "Make sure clang-format is available on PATH or bundled in CLion.",
+            )
+        }
 
         val output = mutableListOf<String>()
         var indentLevel = 0
