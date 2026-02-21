@@ -16,7 +16,7 @@
     "sections": {
       "patterns": [
         {
-          "begin": "^\\[(Vertex|VertexShader|Fragment|FragmentShader|Geometry|Compute)\\]\\s*$",
+          "begin": "^\\[(Vertex|VertexShader|Fragment|FragmentShader|Geometry|Compute|Varying)\\]\\s*$",
           "beginCaptures": {
             "1": { "name": "keyword.control.sshader" }
           },
@@ -28,11 +28,11 @@
         },
         {
           "name": "keyword.control.sshader",
-          "match": "(?<=\\[)(Property|Pass|Vertex|VertexShader|Fragment|FragmentShader|Geometry|Compute)(?=\\])"
+          "match": "(?<=\\[)(Property|Pass|Vertex|VertexShader|Fragment|FragmentShader|Geometry|Compute|Varying)(?=\\])"
         },
         {
           "name": "entity.name.section.sshader",
-          "match": "\\[(?!(?:Property|Pass|Vertex|VertexShader|Fragment|FragmentShader|Geometry|Compute)\\])[A-Za-z0-9_]+\\]"
+          "match": "\\[(?!(?:Property|Pass|Vertex|VertexShader|Fragment|FragmentShader|Geometry|Compute|Varying)\\])[A-Za-z0-9_]+\\]"
         }
       ]
     },
