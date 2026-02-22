@@ -32,20 +32,28 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
             startFile = virtualFile,
             projectRoot = projectRoot,
         )
+        val preferFunctionImplementation = sourceLooksLikeFunctionCall(
+            text = file.text,
+            sourceOffset = sourceOffset,
+        )
 
         val collectedTargets = mutableListOf<NavigationTarget>()
         val psiManager = PsiManager.getInstance(project)
 
         includeLoop@ for (includedFile in includeGraph) {
             val includedPsiFile = psiManager.findFile(includedFile) ?: continue
-            val definitionOffsets = findDefinitionOffsets(includedPsiFile.text, symbol)
-            for (nameOffset in definitionOffsets) {
-                val targetElement = resolveTargetElement(includedPsiFile, symbol, nameOffset) ?: continue
+            val definitionMatches = findDefinitionMatches(
+                text = includedPsiFile.text,
+                symbol = symbol,
+            )
+            for (definitionMatch in definitionMatches) {
+                val targetElement = resolveTargetElement(includedPsiFile, symbol, definitionMatch.nameOffset) ?: continue
                 collectedTargets.add(
                     NavigationTarget(
                         element = targetElement,
                         file = includedFile,
-                        nameOffset = nameOffset,
+                        nameOffset = definitionMatch.nameOffset,
+                        kind = definitionMatch.kind,
                     ),
                 )
                 if (collectedTargets.size >= MAX_TARGETS_BEFORE_ABORT) {
@@ -62,6 +70,7 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
             targets = collectedTargets,
             sourceFile = virtualFile,
             sourceOffset = sourceOffset,
+            preferFunctionImplementation = preferFunctionImplementation,
         )
     }
 
@@ -185,11 +194,6 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
             resolved.add(currentDirCandidate)
         }
 
-        val projectRootCandidate = projectRoot?.findFileByRelativePath(includePath)
-        if (projectRootCandidate != null && !projectRootCandidate.isDirectory) {
-            resolved.add(projectRootCandidate)
-        }
-
         for (sdkIncludeRoot in starliteShaderCompilerIncludeRoots(projectRoot)) {
             val sdkCandidate = sdkIncludeRoot.findFileByRelativePath(includePath)
             if (sdkCandidate != null && !sdkCandidate.isDirectory) {
@@ -204,10 +208,6 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
         // Fallback for odd relative paths by trying LocalFileSystem path resolution.
         includingFile.parent?.path?.let { parentPath ->
             val file = File(parentPath, includePath)
-            LocalFileSystem.getInstance().findFileByIoFile(file)?.takeIf { !it.isDirectory }?.let { resolved.add(it) }
-        }
-        projectRoot?.path?.let { rootPath ->
-            val file = File(rootPath, includePath)
             LocalFileSystem.getInstance().findFileByIoFile(file)?.takeIf { !it.isDirectory }?.let { resolved.add(it) }
         }
         for (sdkIncludeRoot in starliteShaderCompilerIncludeRoots(projectRoot)) {
@@ -230,32 +230,90 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
         return runCatching { File(file.path).canonicalPath }.getOrElse { file.path }
     }
 
-    private fun findDefinitionOffsets(text: String, symbol: String): List<Int> {
+    private fun findDefinitionMatches(text: String, symbol: String): List<DefinitionMatch> {
         val escaped = Regex.escape(symbol)
         val functionDefinitionRegex = Regex(
-            """(?m)^\s*(?:(?:const|in|out|inout|uniform|flat|smooth|noperspective|centroid|patch|sample|highp|mediump|lowp|readonly|writeonly|coherent|volatile|restrict)\s+)*(?:[A-Za-z_][A-Za-z0-9_<>]*\s+)+($escaped)\s*\([^;{}]*\)\s*(?:const\s*)?\{""",
+            """(?m)^\s*(?!(?:$NON_DECLARATION_PREFIX_KEYWORDS)\b)(?:(?:$FUNCTION_QUALIFIER_KEYWORDS)\s+)*(?:$TYPE_TOKEN_PATTERN\s+)+($escaped)\s*\([^;{}]*\)\s*(?:const\s*)?$OPTIONAL_FUNCTION_SEMANTIC_PATTERN\s*\{""",
         )
         val variableDefinitionRegex = Regex(
-            """(?m)^\s*(?:layout\s*\([^)]*\)\s*)?(?:(?:const|uniform|in|out|inout|flat|smooth|noperspective|centroid|patch|sample|highp|mediump|lowp|readonly|writeonly|coherent|volatile|restrict)\s+)*(?:[A-Za-z_][A-Za-z0-9_<>]*\s+)+($escaped)\b(?:\s*(?:\[[^\]]*])*)\s*(?:=\s*[^;]*)?;""",
+            """(?m)^\s*(?:layout\s*\([^)]*\)\s*)?(?:(?:$FUNCTION_QUALIFIER_KEYWORDS)\s+)*(?:$TYPE_TOKEN_PATTERN\s+)+($escaped)\b(?:\s*(?:\[[^\]]*])*)\s*(?:=\s*[^;]*)?;""",
         )
         val functionDeclarationRegex = Regex(
-            """(?m)^\s*(?:(?:const|in|out|inout|uniform|flat|smooth|noperspective|centroid|patch|sample|highp|mediump|lowp|readonly|writeonly|coherent|volatile|restrict)\s+)*(?:[A-Za-z_][A-Za-z0-9_<>]*\s+)+($escaped)\s*\([^;{}]*\)\s*(?:const\s*)?;""",
+            """(?m)^\s*(?!(?:$NON_DECLARATION_PREFIX_KEYWORDS)\b)(?:(?:$FUNCTION_QUALIFIER_KEYWORDS)\s+)*(?:$TYPE_TOKEN_PATTERN\s+)+($escaped)\s*\([^;{}]*\)\s*(?:const\s*)?$OPTIONAL_FUNCTION_SEMANTIC_PATTERN\s*;""",
         )
 
-        val offsets = linkedSetOf<Int>()
+        val matchesByOffset = linkedMapOf<Int, NavigationTargetKind>()
         functionDefinitionRegex.findAll(text).forEach { match ->
-            match.groups[1]?.range?.first?.let { offsets.add(it) }
+            match.groups[1]?.range?.first?.let { nameOffset ->
+                matchesByOffset[nameOffset] = NavigationTargetKind.FUNCTION_DEFINITION
+            }
         }
         variableDefinitionRegex.findAll(text).forEach { match ->
-            match.groups[1]?.range?.first?.let { offsets.add(it) }
+            match.groups[1]?.range?.first?.let { nameOffset ->
+                matchesByOffset.putIfAbsent(nameOffset, NavigationTargetKind.VARIABLE_DEFINITION)
+            }
         }
-        if (offsets.isEmpty()) {
-            functionDeclarationRegex.findAll(text).forEach { match ->
-                match.groups[1]?.range?.first?.let { offsets.add(it) }
+        functionDeclarationRegex.findAll(text).forEach { match ->
+            match.groups[1]?.range?.first?.let { nameOffset ->
+                matchesByOffset.putIfAbsent(nameOffset, NavigationTargetKind.FUNCTION_DECLARATION)
             }
         }
 
-        return offsets.toList()
+        return matchesByOffset.entries.map { (nameOffset, kind) ->
+            DefinitionMatch(
+                nameOffset = nameOffset,
+                kind = kind,
+            )
+        }
+    }
+
+    private fun sourceLooksLikeFunctionCall(text: String, sourceOffset: Int): Boolean {
+        val symbolBounds = symbolBoundsAtOffset(text, sourceOffset) ?: return false
+        val afterSymbolIndex = firstNonWhitespaceIndex(text, symbolBounds.second) ?: return false
+        return text[afterSymbolIndex] == '('
+    }
+
+    private fun symbolBoundsAtOffset(text: String, offset: Int): Pair<Int, Int>? {
+        if (text.isEmpty()) {
+            return null
+        }
+
+        val safeOffset = when {
+            offset < 0 -> return null
+            offset >= text.length -> text.length - 1
+            else -> offset
+        }
+
+        val symbolIndex = when {
+            text[safeOffset].isIdentifierChar() -> safeOffset
+            safeOffset > 0 && text[safeOffset - 1].isIdentifierChar() -> safeOffset - 1
+            else -> return null
+        }
+
+        var start = symbolIndex
+        while (start > 0 && text[start - 1].isIdentifierChar()) {
+            start--
+        }
+
+        var end = symbolIndex + 1
+        while (end < text.length && text[end].isIdentifierChar()) {
+            end++
+        }
+
+        if (start >= end) {
+            return null
+        }
+
+        return start to end
+    }
+
+    private fun firstNonWhitespaceIndex(text: String, fromIndex: Int): Int? {
+        for (index in fromIndex until text.length) {
+            if (!text[index].isWhitespace()) {
+                return index
+            }
+        }
+        return null
     }
 
     private fun resolveTargetElement(
@@ -287,21 +345,71 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
         targets: List<NavigationTarget>,
         sourceFile: VirtualFile,
         sourceOffset: Int,
+        preferFunctionImplementation: Boolean,
     ): PsiElement {
-        val inSameFile = targets.filter { it.file == sourceFile }
-        if (inSameFile.isNotEmpty()) {
-            return inSameFile.minByOrNull { kotlin.math.abs(it.nameOffset - sourceOffset) }!!.element
+        val kindPriority = if (preferFunctionImplementation) {
+            listOf(
+                NavigationTargetKind.FUNCTION_DEFINITION,
+                NavigationTargetKind.FUNCTION_DECLARATION,
+                NavigationTargetKind.VARIABLE_DEFINITION,
+            )
+        } else {
+            listOf(
+                NavigationTargetKind.VARIABLE_DEFINITION,
+                NavigationTargetKind.FUNCTION_DEFINITION,
+                NavigationTargetKind.FUNCTION_DECLARATION,
+            )
         }
+
+        for (kind in kindPriority) {
+            val targetsByKind = targets.filter { it.kind == kind }
+            if (targetsByKind.isEmpty()) {
+                continue
+            }
+
+            val inSameFile = targetsByKind.filter { it.file == sourceFile }
+            val preferredTargets = if (inSameFile.isNotEmpty()) inSameFile else targetsByKind
+            val nearest = preferredTargets.minByOrNull { kotlin.math.abs(it.nameOffset - sourceOffset) }
+            if (nearest != null) {
+                return nearest.element
+            }
+        }
+
         return targets.first().element
     }
 
     private fun Char.isIdentifierChar(): Boolean = this == '_' || this.isLetterOrDigit()
+
+    private data class NavigationTarget(
+        val element: PsiElement,
+        val file: VirtualFile,
+        val nameOffset: Int,
+        val kind: NavigationTargetKind,
+    )
+
+    private data class DefinitionMatch(
+        val nameOffset: Int,
+        val kind: NavigationTargetKind,
+    )
+
+    private enum class NavigationTargetKind {
+        FUNCTION_DEFINITION,
+        FUNCTION_DECLARATION,
+        VARIABLE_DEFINITION,
+    }
 
     private companion object {
         const val SHADER_EXTENSION = "shader"
         const val TEXTMATE_LANGUAGE_ID = "textmate"
         const val MAX_TARGETS_BEFORE_ABORT = 64
         const val MAX_TARGET_ELEMENT_LENGTH = 256
+
+        const val FUNCTION_QUALIFIER_KEYWORDS =
+            "const|in|out|inout|uniform|flat|smooth|noperspective|centroid|patch|sample|highp|mediump|lowp|readonly|writeonly|coherent|volatile|restrict"
+        const val NON_DECLARATION_PREFIX_KEYWORDS =
+            "return|if|else|for|while|do|switch|case|default|break|continue|discard"
+        const val TYPE_TOKEN_PATTERN = "(?!(?:$NON_DECLARATION_PREFIX_KEYWORDS)\\b)[A-Za-z_][A-Za-z0-9_<>]*"
+        const val OPTIONAL_FUNCTION_SEMANTIC_PATTERN = "(?:\\s*:\\s*[A-Za-z_][A-Za-z0-9_<>]*)?"
 
         val INCLUDE_DIRECTIVE_REGEX = Regex("""(?m)^\s*#\s*include\s*([<"])([^">]+)[>"]""")
 
@@ -342,10 +450,4 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
             "const",
         )
     }
-
-    private data class NavigationTarget(
-        val element: PsiElement,
-        val file: VirtualFile,
-        val nameOffset: Int,
-    )
 }
