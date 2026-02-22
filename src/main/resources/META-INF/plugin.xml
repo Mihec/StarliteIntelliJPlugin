@@ -49,6 +49,7 @@
         <psi.referenceContributor implementation="com.outfit7.starliteplugin.StarliteShaderReferenceContributor"/>
         <referencesSearch implementation="com.outfit7.starliteplugin.StarliteSPropertySerializedReferencesSearch"/>
         <textmate.bundleProvider implementation="com.outfit7.starliteplugin.SShaderTextMateBundleProvider"/>
+        <fileTypeOverrider implementation="com.outfit7.starliteplugin.StarliteShaderIncludeFileTypeOverrider"/>
         <externalFormatProcessor implementation="com.outfit7.starliteplugin.StarliteSShaderExternalFormatProcessor"/>
     </extensions>
 
