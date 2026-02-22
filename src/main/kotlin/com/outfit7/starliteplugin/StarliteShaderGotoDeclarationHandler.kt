@@ -8,8 +8,63 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import java.io.File
+import java.nio.file.Path
 
 class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
+    fun resolveTargetForSymbol(
+        file: PsiFile,
+        symbol: String,
+        sourceOffset: Int,
+    ): PsiElement? {
+        if (symbol.isEmpty() || symbol in NON_NAVIGABLE_IDENTIFIERS) {
+            return null
+        }
+
+        val virtualFile = file.virtualFile ?: return null
+        if (!isShaderFile(file, virtualFile)) {
+            return null
+        }
+
+        val project = file.project
+        val projectRoot = project.basePath?.let { LocalFileSystem.getInstance().findFileByPath(it) }
+        val includeGraph = collectIncludeGraph(
+            project = project,
+            startFile = virtualFile,
+            projectRoot = projectRoot,
+        )
+
+        val collectedTargets = mutableListOf<NavigationTarget>()
+        val psiManager = PsiManager.getInstance(project)
+
+        includeLoop@ for (includedFile in includeGraph) {
+            val includedPsiFile = psiManager.findFile(includedFile) ?: continue
+            val definitionOffsets = findDefinitionOffsets(includedPsiFile.text, symbol)
+            for (nameOffset in definitionOffsets) {
+                val targetElement = resolveTargetElement(includedPsiFile, symbol, nameOffset) ?: continue
+                collectedTargets.add(
+                    NavigationTarget(
+                        element = targetElement,
+                        file = includedFile,
+                        nameOffset = nameOffset,
+                    ),
+                )
+                if (collectedTargets.size >= MAX_TARGETS_BEFORE_ABORT) {
+                    break@includeLoop
+                }
+            }
+        }
+
+        if (collectedTargets.isEmpty()) {
+            return null
+        }
+
+        return chooseBestTarget(
+            targets = collectedTargets,
+            sourceFile = virtualFile,
+            sourceOffset = sourceOffset,
+        )
+    }
+
     override fun getGotoDeclarationTargets(
         sourceElement: PsiElement?,
         offset: Int,
@@ -26,38 +81,13 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
         }
 
         val symbol = extractSymbolAtOffset(file.text, offset) ?: return null
-        if (symbol in NON_NAVIGABLE_IDENTIFIERS) {
-            return null
-        }
+        val target = resolveTargetForSymbol(
+            file = file,
+            symbol = symbol,
+            sourceOffset = offset,
+        ) ?: return null
 
-        val project = file.project
-        val projectRoot = project.basePath?.let { LocalFileSystem.getInstance().findFileByPath(it) }
-        val includeGraph = collectIncludeGraph(
-            project = project,
-            startFile = virtualFile,
-            projectRoot = projectRoot,
-        )
-
-        val targets = linkedSetOf<PsiElement>()
-        val psiManager = PsiManager.getInstance(project)
-
-        for (includedFile in includeGraph) {
-            val includedPsiFile = psiManager.findFile(includedFile) ?: continue
-            val definitionOffsets = findDefinitionOffsets(includedPsiFile.text, symbol)
-            for (nameOffset in definitionOffsets) {
-                val targetElement = includedPsiFile.findElementAt(nameOffset) ?: continue
-                targets.add(targetElement)
-            }
-        }
-
-        if (targets.isEmpty()) {
-            return null
-        }
-        if (targets.size > MAX_TARGETS_BEFORE_ABORT) {
-            return null
-        }
-
-        return targets.toTypedArray()
+        return arrayOf(target)
     }
 
     private fun isShaderFile(file: PsiFile, virtualFile: VirtualFile): Boolean {
@@ -80,11 +110,10 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
             else -> offset
         }
 
-        val symbolIndex = when {
-            text[safeOffset].isIdentifierChar() -> safeOffset
-            safeOffset > 0 && text[safeOffset - 1].isIdentifierChar() -> safeOffset - 1
-            else -> return null
+        if (!text[safeOffset].isIdentifierChar()) {
+            return null
         }
+        val symbolIndex = safeOffset
 
         var start = symbolIndex
         while (start > 0 && text[start - 1].isIdentifierChar()) {
@@ -161,6 +190,13 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
             resolved.add(projectRootCandidate)
         }
 
+        for (sdkIncludeRoot in starliteShaderCompilerIncludeRoots(projectRoot)) {
+            val sdkCandidate = sdkIncludeRoot.findFileByRelativePath(includePath)
+            if (sdkCandidate != null && !sdkCandidate.isDirectory) {
+                resolved.add(sdkCandidate)
+            }
+        }
+
         if (resolved.isNotEmpty()) {
             return resolved.toList()
         }
@@ -174,8 +210,20 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
             val file = File(rootPath, includePath)
             LocalFileSystem.getInstance().findFileByIoFile(file)?.takeIf { !it.isDirectory }?.let { resolved.add(it) }
         }
+        for (sdkIncludeRoot in starliteShaderCompilerIncludeRoots(projectRoot)) {
+            val file = File(sdkIncludeRoot.path, includePath)
+            LocalFileSystem.getInstance().findFileByIoFile(file)?.takeIf { !it.isDirectory }?.let { resolved.add(it) }
+        }
 
         return resolved.toList()
+    }
+
+    private fun starliteShaderCompilerIncludeRoots(projectRoot: VirtualFile?): List<VirtualFile> {
+        val localFileSystem = LocalFileSystem.getInstance()
+        val projectRootPath = projectRoot?.path?.let { Path.of(it) }
+        return StarlitePlatformPaths.starliteShaderCompilerIncludeRoots(projectRootPath)
+            .mapNotNull { localFileSystem.findFileByIoFile(it.toFile()) }
+            .filter { it.isDirectory }
     }
 
     private fun fileKey(file: VirtualFile): String {
@@ -210,12 +258,50 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
         return offsets.toList()
     }
 
+    private fun resolveTargetElement(
+        psiFile: PsiFile,
+        symbol: String,
+        nameOffset: Int,
+    ): PsiElement? {
+        val candidateOffsets = listOf(nameOffset, nameOffset + 1, nameOffset - 1)
+        for (candidateOffset in candidateOffsets) {
+            if (candidateOffset < 0 || candidateOffset >= psiFile.textLength) {
+                continue
+            }
+            val element = psiFile.findElementAt(candidateOffset) ?: continue
+            if (element is PsiFile) {
+                continue
+            }
+            val elementText = element.text
+            if (elementText == symbol) {
+                return element
+            }
+            if (elementText.length > MAX_TARGET_ELEMENT_LENGTH) {
+                continue
+            }
+        }
+        return null
+    }
+
+    private fun chooseBestTarget(
+        targets: List<NavigationTarget>,
+        sourceFile: VirtualFile,
+        sourceOffset: Int,
+    ): PsiElement {
+        val inSameFile = targets.filter { it.file == sourceFile }
+        if (inSameFile.isNotEmpty()) {
+            return inSameFile.minByOrNull { kotlin.math.abs(it.nameOffset - sourceOffset) }!!.element
+        }
+        return targets.first().element
+    }
+
     private fun Char.isIdentifierChar(): Boolean = this == '_' || this.isLetterOrDigit()
 
     private companion object {
         const val SHADER_EXTENSION = "shader"
         const val TEXTMATE_LANGUAGE_ID = "textmate"
         const val MAX_TARGETS_BEFORE_ABORT = 64
+        const val MAX_TARGET_ELEMENT_LENGTH = 256
 
         val INCLUDE_DIRECTIVE_REGEX = Regex("""(?m)^\s*#\s*include\s*([<"])([^">]+)[>"]""")
 
@@ -256,4 +342,10 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
             "const",
         )
     }
+
+    private data class NavigationTarget(
+        val element: PsiElement,
+        val file: VirtualFile,
+        val nameOffset: Int,
+    )
 }
