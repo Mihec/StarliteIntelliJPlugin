@@ -2,11 +2,13 @@ package com.outfit7.starliteplugin
 
 import com.intellij.codeInsight.navigation.actions.GotoDeclarationHandler
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
+import com.intellij.psi.impl.FakePsiElement
 import java.io.File
 import java.nio.file.Path
 
@@ -47,7 +49,7 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
                 symbol = symbol,
             )
             for (definitionMatch in definitionMatches) {
-                val targetElement = resolveTargetElement(includedPsiFile, symbol, definitionMatch.nameOffset) ?: continue
+                val targetElement = resolveTargetElement(includedPsiFile, definitionMatch.nameOffset) ?: continue
                 collectedTargets.add(
                     NavigationTarget(
                         element = targetElement,
@@ -321,7 +323,6 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
 
     private fun resolveTargetElement(
         psiFile: PsiFile,
-        symbol: String,
         nameOffset: Int,
     ): PsiElement? {
         val candidateOffsets = listOf(nameOffset, nameOffset + 1, nameOffset - 1)
@@ -333,13 +334,7 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
             if (element is PsiFile) {
                 continue
             }
-            val elementText = element.text
-            if (elementText == symbol) {
-                return element
-            }
-            if (elementText.length > MAX_TARGET_ELEMENT_LENGTH) {
-                continue
-            }
+            return element
         }
         return null
     }
@@ -374,11 +369,26 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
             val preferredTargets = if (inSameFile.isNotEmpty()) inSameFile else targetsByKind
             val nearest = preferredTargets.minByOrNull { kotlin.math.abs(it.nameOffset - sourceOffset) }
             if (nearest != null) {
-                return nearest.element
+                return toNavigatableElement(nearest)
             }
         }
 
-        return targets.first().element
+        return toNavigatableElement(targets.first())
+    }
+
+    private fun toNavigatableElement(target: NavigationTarget): PsiElement {
+        val targetFile = target.element.containingFile ?: return target.element
+        val targetVirtualFile = target.file
+        if (!targetVirtualFile.isValid) {
+            return target.element
+        }
+
+        val safeOffset = target.nameOffset.coerceIn(0, targetFile.textLength)
+        return OffsetNavigationElement(
+            targetFile = targetFile,
+            targetVirtualFile = targetVirtualFile,
+            textOffset = safeOffset,
+        )
     }
 
     private fun Char.isIdentifierChar(): Boolean = this == '_' || this.isLetterOrDigit()
@@ -399,6 +409,26 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
         FUNCTION_DEFINITION,
         FUNCTION_DECLARATION,
         VARIABLE_DEFINITION,
+    }
+
+    private class OffsetNavigationElement(
+        private val targetFile: PsiFile,
+        private val targetVirtualFile: VirtualFile,
+        private val textOffset: Int,
+    ) : FakePsiElement() {
+        override fun getParent(): PsiElement = targetFile
+
+        override fun getContainingFile(): PsiFile = targetFile
+
+        override fun getTextOffset(): Int = textOffset
+
+        override fun navigate(requestFocus: Boolean) {
+            OpenFileDescriptor(targetFile.project, targetVirtualFile, textOffset).navigate(requestFocus)
+        }
+
+        override fun canNavigate(): Boolean = true
+
+        override fun canNavigateToSource(): Boolean = true
     }
 
     private companion object {
