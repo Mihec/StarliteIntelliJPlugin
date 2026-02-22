@@ -100,12 +100,15 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
     }
 
     private fun isShaderFile(file: PsiFile, virtualFile: VirtualFile): Boolean {
-        if (!virtualFile.extension.equals(SHADER_EXTENSION, ignoreCase = true)) {
+        val extension = virtualFile.extension ?: return false
+        if (
+            !extension.equals(SHADER_EXTENSION, ignoreCase = true) &&
+            !extension.equals(SHADER_INCLUDE_EXTENSION, ignoreCase = true)
+        ) {
             return false
         }
 
-        // .shader files are currently handled by TextMate language in this plugin setup.
-        return file.language.id.equals(TEXTMATE_LANGUAGE_ID, ignoreCase = true)
+        return true
     }
 
     private fun extractSymbolAtOffset(text: String, offset: Int): String? {
@@ -400,7 +403,7 @@ class StarliteShaderGotoDeclarationHandler : GotoDeclarationHandler {
 
     private companion object {
         const val SHADER_EXTENSION = "shader"
-        const val TEXTMATE_LANGUAGE_ID = "textmate"
+        const val SHADER_INCLUDE_EXTENSION = "sh"
         const val MAX_TARGETS_BEFORE_ABORT = 64
         const val MAX_TARGET_ELEMENT_LENGTH = 256
 

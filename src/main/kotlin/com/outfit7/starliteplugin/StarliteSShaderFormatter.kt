@@ -70,12 +70,19 @@ object StarliteSShaderFormatter {
             return if (hadTrailingNewline) "\n" else ""
         }
 
-        return buildString {
-            append(output.joinToString("\n"))
-            if (hadTrailingNewline) {
-                append('\n')
-            }
+        return renderFormattedLines(output, hadTrailingNewline)
+    }
+
+    fun formatShaderInclude(content: String): String {
+        val normalized = content.replace("\r\n", "\n")
+        val hadTrailingNewline = normalized.endsWith('\n')
+        val lines = normalized.split('\n')
+        val formattedLines = formatStageSectionLines(lines).toMutableList()
+        if (formattedLines.isEmpty()) {
+            return if (hadTrailingNewline) "\n" else ""
         }
+
+        return renderFormattedLines(formattedLines, hadTrailingNewline)
     }
 
     private fun splitIntoSections(lines: List<String>): Pair<List<String>, List<Section>> {
@@ -776,6 +783,15 @@ object StarliteSShaderFormatter {
     private fun trimTrailingBlankLines(lines: MutableList<String>) {
         while (lines.isNotEmpty() && lines.last().isEmpty()) {
             lines.removeAt(lines.lastIndex)
+        }
+    }
+
+    private fun renderFormattedLines(lines: List<String>, hadTrailingNewline: Boolean): String {
+        return buildString {
+            append(lines.joinToString("\n"))
+            if (hadTrailingNewline) {
+                append('\n')
+            }
         }
     }
 

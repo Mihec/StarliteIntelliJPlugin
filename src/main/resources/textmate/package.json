@@ -12,6 +12,16 @@
           "sShader",
           "sshader"
         ]
+      },
+      {
+        "id": "starlite-glsl",
+        "extensions": [
+          ".sh"
+        ],
+        "aliases": [
+          "Starlite GLSL",
+          "starlite glsl"
+        ]
       }
     ],
     "grammars": [
@@ -21,6 +31,7 @@
         "path": "./syntaxes/sShader.tmLanguage.json"
       },
       {
+        "language": "starlite-glsl",
         "scopeName": "source.glsl",
         "path": "./syntaxes/source.glsl.tmLanguage.json"
       }

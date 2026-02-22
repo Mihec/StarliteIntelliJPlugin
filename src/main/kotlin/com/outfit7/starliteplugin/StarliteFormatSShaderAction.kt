@@ -24,7 +24,11 @@ class StarliteFormatSShaderAction : AnAction(), DumbAware {
         val targetFile = findTargetShaderFile(event) ?: return
         val document = FileDocumentManager.getInstance().getDocument(targetFile) ?: return
         val originalContent = document.text
-        val formattedContent = StarliteSShaderFormatter.format(originalContent)
+        val formattedContent = if (targetFile.extension.equals(SHADER_INCLUDE_FILE_EXTENSION, ignoreCase = true)) {
+            StarliteSShaderFormatter.formatShaderInclude(originalContent)
+        } else {
+            StarliteSShaderFormatter.format(originalContent)
+        }
         if (formattedContent == originalContent) {
             return
         }
@@ -45,6 +49,14 @@ class StarliteFormatSShaderAction : AnAction(), DumbAware {
         if (!targetFile.isValid || targetFile.isDirectory) {
             return null
         }
-        return targetFile.takeIf { it.extension.equals("shader", ignoreCase = true) }
+        return targetFile.takeIf {
+            it.extension.equals(SHADER_FILE_EXTENSION, ignoreCase = true) ||
+                it.extension.equals(SHADER_INCLUDE_FILE_EXTENSION, ignoreCase = true)
+        }
+    }
+
+    private companion object {
+        const val SHADER_FILE_EXTENSION = "shader"
+        const val SHADER_INCLUDE_FILE_EXTENSION = "sh"
     }
 }

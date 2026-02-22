@@ -11,7 +11,9 @@ class StarliteSShaderExternalFormatProcessor : ExternalFormatProcessor {
         if (!virtualFile.isValid || virtualFile.isDirectory) {
             return false
         }
-        return virtualFile.extension.equals("shader", ignoreCase = true)
+        val extension = virtualFile.extension ?: return false
+        return extension.equals(SHADER_FILE_EXTENSION, ignoreCase = true) ||
+            extension.equals(SHADER_INCLUDE_FILE_EXTENSION, ignoreCase = true)
     }
 
     override fun format(
@@ -22,9 +24,14 @@ class StarliteSShaderExternalFormatProcessor : ExternalFormatProcessor {
         formatContextAroundRange: Boolean,
         formattingStartOffset: Int,
     ): TextRange {
+        val virtualFile = source.virtualFile ?: return range
         val document = source.viewProvider.document ?: return range
         val originalContent = document.text
-        val formattedContent = StarliteSShaderFormatter.format(originalContent)
+        val formattedContent = if (virtualFile.extension.equals(SHADER_INCLUDE_FILE_EXTENSION, ignoreCase = true)) {
+            StarliteSShaderFormatter.formatShaderInclude(originalContent)
+        } else {
+            StarliteSShaderFormatter.format(originalContent)
+        }
         if (formattedContent == originalContent) {
             return TextRange(0, document.textLength)
         }
@@ -40,5 +47,7 @@ class StarliteSShaderExternalFormatProcessor : ExternalFormatProcessor {
 
     companion object {
         private const val ID = "starlite.sshader.external.formatter"
+        private const val SHADER_FILE_EXTENSION = "shader"
+        private const val SHADER_INCLUDE_FILE_EXTENSION = "sh"
     }
 }

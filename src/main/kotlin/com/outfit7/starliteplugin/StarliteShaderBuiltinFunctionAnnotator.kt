@@ -50,12 +50,15 @@ class StarliteShaderBuiltinFunctionAnnotator : Annotator {
         if (file.language.id != TEXTMATE_LANGUAGE_ID) {
             return false
         }
-        return file.virtualFile?.extension?.equals(SHADER_FILE_EXTENSION, ignoreCase = true) == true
+        val extension = file.virtualFile?.extension ?: return false
+        return extension.equals(SHADER_FILE_EXTENSION, ignoreCase = true) ||
+            extension.equals(SHADER_INCLUDE_FILE_EXTENSION, ignoreCase = true)
     }
 
     private companion object {
         const val TEXTMATE_LANGUAGE_ID = "textmate"
         const val SHADER_FILE_EXTENSION = "shader"
+        const val SHADER_INCLUDE_FILE_EXTENSION = "sh"
 
         val BUILTIN_MATCHES_IN_SESSION_KEY = Key.create<List<TextRange>>(
             "starlite.shader.builtin.functions.matches",

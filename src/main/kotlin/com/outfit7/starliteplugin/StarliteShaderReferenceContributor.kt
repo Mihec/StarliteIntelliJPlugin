@@ -14,10 +14,15 @@ import com.intellij.util.ProcessingContext
 
 class StarliteShaderReferenceContributor : PsiReferenceContributor() {
     override fun registerReferenceProviders(registrar: PsiReferenceRegistrar) {
+        registerShaderReferenceProvider(registrar, SHADER_EXTENSION)
+        registerShaderReferenceProvider(registrar, SHADER_INCLUDE_EXTENSION)
+    }
+
+    private fun registerShaderReferenceProvider(registrar: PsiReferenceRegistrar, extension: String) {
         registrar.registerReferenceProvider(
             PlatformPatterns.psiElement().inFile(
                 PlatformPatterns.psiFile().withName(
-                    StandardPatterns.string().endsWith(".shader"),
+                    StandardPatterns.string().endsWith(".$extension"),
                 ),
             ),
             ShaderReferenceProvider,
@@ -29,7 +34,7 @@ class StarliteShaderReferenceContributor : PsiReferenceContributor() {
 
         override fun getReferencesByElement(element: PsiElement, context: ProcessingContext): Array<PsiReference> {
             val file = element.containingFile ?: return PsiReference.EMPTY_ARRAY
-            if (!isShaderTextMateFile(file)) {
+            if (!isShaderFile(file)) {
                 return PsiReference.EMPTY_ARRAY
             }
 
@@ -69,12 +74,16 @@ class StarliteShaderReferenceContributor : PsiReferenceContributor() {
             return references.toTypedArray()
         }
 
-        private fun isShaderTextMateFile(file: PsiFile): Boolean {
+        private fun isShaderFile(file: PsiFile): Boolean {
             val virtualFile = file.virtualFile ?: return false
-            if (!virtualFile.extension.equals(SHADER_EXTENSION, ignoreCase = true)) {
+            val extension = virtualFile.extension ?: return false
+            if (
+                !extension.equals(SHADER_EXTENSION, ignoreCase = true) &&
+                !extension.equals(SHADER_INCLUDE_EXTENSION, ignoreCase = true)
+            ) {
                 return false
             }
-            return file.language.id.equals(TEXTMATE_LANGUAGE_ID, ignoreCase = true)
+            return true
         }
     }
 
@@ -99,7 +108,7 @@ class StarliteShaderReferenceContributor : PsiReferenceContributor() {
 
     private companion object {
         const val SHADER_EXTENSION = "shader"
-        const val TEXTMATE_LANGUAGE_ID = "textmate"
+        const val SHADER_INCLUDE_EXTENSION = "sh"
 
         val IDENTIFIER_REGEX = Regex("""\b[A-Za-z_][A-Za-z0-9_]*\b""")
 
