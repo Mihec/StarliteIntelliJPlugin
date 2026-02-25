@@ -32,30 +32,30 @@
                                  id="com.outfit7.starliteplugin.highlighting"
                                  displayName="Starlite Plugin"
                                  instance="com.outfit7.starliteplugin.StarliteHighlightConfigurable"/>
-        <postStartupActivity implementation="com.outfit7.starliteplugin.StarliteEnsureAutoAttachRunConfigurationStartupActivity"/>
+        <postStartupActivity implementation="com.outfit7.starliteplugin.debugger.StarliteEnsureAutoAttachRunConfigurationStartupActivity"/>
         <toolWindow id="MyToolWindow" factoryClass="com.outfit7.starliteplugin.MyToolWindowFactory"
                     icon="AllIcons.Toolwindows.ToolWindowPalette"/>
-        <configurationType implementation="com.outfit7.starliteplugin.StarliteAttachByProcessPathConfigurationType"/>
-        <configurationType implementation="com.outfit7.starliteplugin.StarliteAttachRunningProcessConfigurationType"/>
-        <programRunner implementation="com.outfit7.starliteplugin.StarliteAttachByProcessPathProgramRunner"/>
+        <configurationType implementation="com.outfit7.starliteplugin.debugger.StarliteAttachByProcessPathConfigurationType"/>
+        <configurationType implementation="com.outfit7.starliteplugin.debugger.StarliteAttachRunningProcessConfigurationType"/>
+        <programRunner implementation="com.outfit7.starliteplugin.debugger.StarliteAttachByProcessPathProgramRunner"/>
         <annotator language="ObjectiveC"
-                   implementationClass="com.outfit7.starliteplugin.StarliteColorAnnotator"/>
+                   implementationClass="com.outfit7.starliteplugin.annotators.StarliteColorAnnotator"/>
         <annotator language="ObjectiveC"
-                   implementationClass="com.outfit7.starliteplugin.StarliteSPropertyMemberAnnotator"/>
+                   implementationClass="com.outfit7.starliteplugin.annotators.StarliteSPropertyMemberAnnotator"/>
         <annotator language="ObjectiveC"
-                   implementationClass="com.outfit7.starliteplugin.StarliteSFunctionAnnotator"/>
+                   implementationClass="com.outfit7.starliteplugin.annotators.StarliteSFunctionAnnotator"/>
         <annotator language="textmate"
-                   implementationClass="com.outfit7.starliteplugin.StarliteShaderBuiltinFunctionAnnotator"/>
-        <psi.referenceContributor implementation="com.outfit7.starliteplugin.StarliteShaderReferenceContributor"/>
+                   implementationClass="com.outfit7.starliteplugin.shaders.StarliteShaderBuiltinFunctionAnnotator"/>
+        <psi.referenceContributor implementation="com.outfit7.starliteplugin.shaders.StarliteShaderReferenceContributor"/>
         <referencesSearch implementation="com.outfit7.starliteplugin.StarliteSPropertySerializedReferencesSearch"/>
-        <textmate.bundleProvider implementation="com.outfit7.starliteplugin.SShaderTextMateBundleProvider"/>
-        <fileTypeOverrider implementation="com.outfit7.starliteplugin.StarliteShaderIncludeFileTypeOverrider"/>
-        <externalFormatProcessor implementation="com.outfit7.starliteplugin.StarliteSShaderExternalFormatProcessor"/>
+        <textmate.bundleProvider implementation="com.outfit7.starliteplugin.shaders.SShaderTextMateBundleProvider"/>
+        <fileTypeOverrider implementation="com.outfit7.starliteplugin.shaders.StarliteShaderIncludeFileTypeOverrider"/>
+        <externalFormatProcessor implementation="com.outfit7.starliteplugin.shaders.StarliteSShaderExternalFormatProcessor"/>
     </extensions>
 
     <actions>
         <action id="com.outfit7.starliteplugin.FormatSShader"
-                class="com.outfit7.starliteplugin.StarliteFormatSShaderAction"
+                class="com.outfit7.starliteplugin.shaders.StarliteFormatSShaderAction"
                 text="Format SShader File"
                 description="Format .shader file with GLSL-aware stage sections">
             <add-to-group group-id="ToolsMenu" anchor="last"/>

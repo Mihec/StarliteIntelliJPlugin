@@ -1,4 +1,4 @@
-package com.outfit7.starliteplugin
+package com.outfit7.starliteplugin.shaders
 
 import com.intellij.ide.plugins.PluginManagerCore
 import com.intellij.openapi.application.PathManager

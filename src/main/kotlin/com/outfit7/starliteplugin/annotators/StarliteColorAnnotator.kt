@@ -1,4 +1,4 @@
-package com.outfit7.starliteplugin
+package com.outfit7.starliteplugin.annotators
 
 import com.intellij.lang.annotation.AnnotationHolder
 import com.intellij.lang.annotation.Annotator

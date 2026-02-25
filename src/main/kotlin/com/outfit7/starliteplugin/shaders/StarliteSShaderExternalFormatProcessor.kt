@@ -1,4 +1,4 @@
-package com.outfit7.starliteplugin
+package com.outfit7.starliteplugin.shaders
 
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiDocumentManager

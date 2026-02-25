@@ -1,4 +1,4 @@
-package com.outfit7.starliteplugin
+package com.outfit7.starliteplugin.debugger
 
 import com.intellij.execution.ExecutionException
 import com.intellij.execution.configurations.RunProfileState
