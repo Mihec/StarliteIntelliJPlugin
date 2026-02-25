@@ -56,6 +56,9 @@ intellijPlatform {
     }
 }
 
+val ideJvmXms = providers.gradleProperty("starlite.ide.xms").orElse("768m")
+val ideJvmXmx = providers.gradleProperty("starlite.ide.xmx").orElse("4096m")
+
 tasks {
     // Keep Java bytecode target aligned with the configured toolchain.
     withType<JavaCompile>().configureEach {
@@ -65,6 +68,7 @@ tasks {
     // Avoid mutating files inside the IDE distribution under Gradle transforms cache during run/debug.
     withType<org.jetbrains.intellij.platform.gradle.tasks.RunIdeTask>().configureEach {
         systemProperty("ide.no.platform.update", true)
+        jvmArgs("-Xms${ideJvmXms.get()}", "-Xmx${ideJvmXmx.get()}")
     }
 }
 
