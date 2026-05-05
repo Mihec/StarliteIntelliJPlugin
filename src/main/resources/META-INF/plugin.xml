@@ -5,16 +5,19 @@
 
     <!-- Public plugin name should be written in Title Case.
          Guidelines: https://plugins.jetbrains.com/docs/marketplace/best-practices-for-listing.html#plugin-name -->
-    <name>StarlitePlugin</name>
+    <name>Starlite Tools</name>
 
     <!-- A displayed Vendor name or Organization ID displayed on the Plugins Page. -->
-    <vendor url="https://www.outfit7.com">YourCompany</vendor>
+    <vendor url="https://www.outfit7.com">Outfit7</vendor>
 
     <!-- Description of the plugin displayed on the Plugin Page and IDE Plugin Manager.
          Guidelines: https://plugins.jetbrains.com/docs/marketplace/best-practices-for-listing.html#plugin-description -->
     <description><![CDATA[
-        Enter short description for your plugin here.<br>
-        <em>most HTML tags may be used</em>
+        Productivity tools for CLion-based Starlite development.<br><br>
+        Includes shader syntax/navigation/formatting for <code>.shader</code> and <code>.sh</code> files,
+        macro-aware highlighting for <code>SPROPERTY</code> and <code>SFUNCTION</code>,
+        serialized asset reference search, and debugger auto-attach run configurations for
+        processes started from <code>.Artifacts/Build/cc_bin</code>.
     ]]></description>
 
     <!-- Product and plugin compatibility requirements.
